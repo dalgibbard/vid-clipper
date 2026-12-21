@@ -1,20 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:gravity="center_horizontal"
     android:orientation="vertical"
     android:padding="16dp">
 
-    <VideoView
-        android:id="@+id/video"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="220dp" />
+        android:layout_height="240dp"
+        android:background="#FF000000">
+
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/video"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:resize_mode="fit"
+            app:use_controller="false" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/fileName"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="12dp"
+        android:gravity="center"
         android:textSize="14sp"
         android:textStyle="bold" />
 
@@ -23,6 +34,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
+        android:gravity="center"
         android:textSize="14sp" />
 
     <TextView
@@ -32,10 +44,14 @@
         android:text="Start"
         android:textSize="12sp" />
 
-    <SeekBar
-        android:id="@+id/startBar"
+    <com.google.android.material.slider.Slider
+        android:id="@+id/startSlider"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
+        android:layout_height="wrap_content"
+        android:stepSize="0.05"
+        android:value="0"
+        android:valueFrom="0"
+        android:valueTo="1" />
 
     <TextView
         android:layout_width="wrap_content"
@@ -43,18 +59,45 @@
         android:text="End"
         android:textSize="12sp" />
 
-    <SeekBar
-        android:id="@+id/endBar"
+    <com.google.android.material.slider.Slider
+        android:id="@+id/endSlider"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
+        android:layout_height="wrap_content"
+        android:stepSize="0.05"
+        android:value="1"
+        android:valueFrom="0"
+        android:valueTo="1" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/open"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/open" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/play"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/play" />
+    </LinearLayout>
 
     <CheckBox
         android:id="@+id/fast"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
         android:text="@string/fast" />
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/trim"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

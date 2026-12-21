@@ -11,34 +11,39 @@ import android.provider.OpenableColumns
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.ProgressBar
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.google.android.material.slider.Slider
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
  * Minimal video trimmer. Receives a video via ACTION_VIEW / ACTION_SEND from any
- * file manager, lets the user pick a range, and writes the cut back next to the
- * original as <name>_1.<ext> (incrementing on collision).
+ * file manager (or the in-app picker), lets the user pick a range with live
+ * preview, and writes the cut back next to the original as <name>_1.<ext>
+ * (incrementing on collision).
  */
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var videoView: VideoView
+    private lateinit var playerView: PlayerView
+    private lateinit var player: ExoPlayer
     private lateinit var fileNameView: TextView
-    private lateinit var startBar: SeekBar
-    private lateinit var endBar: SeekBar
+    private lateinit var startSlider: Slider
+    private lateinit var endSlider: Slider
     private lateinit var timeView: TextView
     private lateinit var fastCheck: CheckBox
     private lateinit var trimButton: Button
+    private lateinit var playButton: Button
     private lateinit var progress: ProgressBar
 
     private var durationMs = 0
-    private var sourceUri: Uri? = null
     private var busy = false
     private var pendingOut: File? = null
 
@@ -60,36 +65,52 @@ class MainActivity : AppCompatActivity() {
             resetUi()
         }
 
+    private val openDoc =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) load(uri)
+        }
+
+    private val stopAtEnd = object : Runnable {
+        override fun run() {
+            if (!player.isPlaying) return
+            if (player.currentPosition >= endMs()) {
+                player.pause()
+                player.seekTo(endMs())
+            } else {
+                main.postDelayed(this, 100)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        videoView = findViewById(R.id.video)
+        playerView = findViewById(R.id.video)
         fileNameView = findViewById(R.id.fileName)
-        startBar = findViewById(R.id.startBar)
-        endBar = findViewById(R.id.endBar)
+        startSlider = findViewById(R.id.startSlider)
+        endSlider = findViewById(R.id.endSlider)
         timeView = findViewById(R.id.time)
         fastCheck = findViewById(R.id.fast)
         trimButton = findViewById(R.id.trim)
+        playButton = findViewById(R.id.play)
         progress = findViewById(R.id.progress)
 
-        startBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
-                if (v > endBar.progress) endBar.progress = v
-                updateTime()
-                videoView.seekTo(v)
-            }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        })
-        endBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
-                if (v < startBar.progress) startBar.progress = v
-                updateTime()
-            }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        })
+        player = ExoPlayer.Builder(this).build()
+        playerView.player = player
 
+        startSlider.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && value > endSlider.value) endSlider.value = value
+            if (fromUser) player.seekTo(sec(value))
+            updateTime()
+        }
+        endSlider.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && value < startSlider.value) startSlider.value = value
+            if (fromUser) player.seekTo(sec(value))
+            updateTime()
+        }
+
+        findViewById<Button>(R.id.open).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
+        playButton.setOnClickListener { togglePlay() }
         trimButton.setOnClickListener { startTrim() }
 
         val uri = intent.data
@@ -98,30 +119,52 @@ class MainActivity : AppCompatActivity() {
         if (uri == null) {
             fileNameView.text = getString(R.string.no_file)
             trimButton.isEnabled = false
+            playButton.isEnabled = false
         } else {
             load(uri)
         }
     }
 
+    private fun sec(v: Float): Long = (v * 1000).toLong()
+
+    private fun startMs(): Long = sec(startSlider.value)
+    private fun endMs(): Long = sec(endSlider.value)
+
     private fun load(uri: Uri) {
-        sourceUri = uri
         io.execute {
             val name = queryName(uri)
             val dur = durationOf(uri)
             main.post {
                 durationMs = dur
                 fileNameView.text = name
-                startBar.max = dur
-                endBar.max = dur
-                endBar.progress = dur
+                trimButton.isEnabled = true
+                playButton.isEnabled = true
+                val durSec = dur / 1000f
+                startSlider.valueTo = durSec
+                endSlider.valueTo = durSec
+                startSlider.value = 0f
+                endSlider.value = durSec
                 updateTime()
-                try {
-                    videoView.setVideoURI(uri)
-                    videoView.start()
-                } catch (_: Exception) {
-                }
+                player.setMediaItem(MediaItem.fromUri(uri))
+                player.prepare()
+                player.seekTo(0)
             }
         }
+    }
+
+    private fun togglePlay() {
+        if (player.isPlaying) {
+            player.pause()
+            playButton.setText(R.string.play)
+            return
+        }
+        val s = startMs()
+        val e = endMs()
+        if (player.currentPosition < s || player.currentPosition >= e) player.seekTo(s)
+        player.play()
+        playButton.setText(R.string.pause)
+        main.removeCallbacks(stopAtEnd)
+        main.post(stopAtEnd)
     }
 
     private fun queryName(uri: Uri): String = try {
@@ -143,8 +186,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateTime() {
-        val s = startBar.progress.toLong()
-        val e = endBar.progress.toLong()
+        val s = startMs()
+        val e = endMs()
         timeView.text = getString(R.string.range, fmt(s), fmt(e), fmt(e - s))
     }
 
@@ -152,10 +195,10 @@ class MainActivity : AppCompatActivity() {
         String.format(Locale.US, "%d:%06.3f", ms / 1000, (ms % 1000) / 1000.0)
 
     private fun startTrim() {
-        val uri = sourceUri ?: return
+        val uri = player.currentMediaItem?.localConfiguration?.uri ?: return
         if (busy || durationMs == 0) return
-        val s = startBar.progress.toLong()
-        val e = endBar.progress.toLong()
+        val s = startMs()
+        val e = endMs()
         if (e - s < 100) {
             toast("Pick a longer range")
             return
@@ -285,5 +328,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) {
         main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player.release()
     }
 }
