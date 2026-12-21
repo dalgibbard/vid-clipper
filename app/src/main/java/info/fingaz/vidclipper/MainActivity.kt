@@ -50,6 +50,14 @@ class MainActivity : AppCompatActivity() {
     private var busy = false
     private var pendingOut: File? = null
 
+    private val heartbeat = java.util.concurrent.atomic.AtomicInteger(0)
+    private val hb = object : Runnable {
+        override fun run() {
+            heartbeat.incrementAndGet()
+            main.postDelayed(this, 500)
+        }
+    }
+
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -88,6 +96,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashTrap()
+        installWatchdog()
         setContentView(R.layout.activity_main)
         playerView = findViewById(R.id.video)
         fileNameView = findViewById(R.id.fileName)
@@ -122,6 +131,7 @@ class MainActivity : AppCompatActivity() {
         val uri = intent.data
             ?: (if (intent.action == Intent.ACTION_SEND)
                 intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri else null)
+        log("onCreate uri=$uri")
         if (uri == null) {
             fileNameView.text = getString(R.string.no_file)
             trimButton.isEnabled = false
@@ -137,9 +147,11 @@ class MainActivity : AppCompatActivity() {
     private fun endMs(): Long = sec(endSlider.value)
 
     private fun load(uri: Uri) {
+        log("load $uri")
         io.execute {
             val name = queryName(uri)
             val dur = durationOf(uri)
+            log("loaded name=$name dur=$dur")
             main.post {
                 durationMs = dur
                 fileNameView.text = name
@@ -213,6 +225,7 @@ class MainActivity : AppCompatActivity() {
         trimButton.isEnabled = false
         progress.visibility = ProgressBar.VISIBLE
         val fast = fastCheck.isChecked
+        log("trim start=$s end=$e fast=$fast")
         io.execute {
             try {
                 doTrim(uri, s, e, fast)
@@ -248,6 +261,7 @@ class MainActivity : AppCompatActivity() {
                     n++
                 } while (f.exists())
                 outCache.copyTo(f, overwrite = true)
+                log("saved ${f.name}")
                 main.post {
                     toast("Saved ${f.name}")
                     resetUi()
@@ -271,6 +285,7 @@ class MainActivity : AppCompatActivity() {
                     ?: error("createDocument failed")
                 contentResolver.openOutputStream(outUri)?.use { outCache.inputStream().copyTo(it) }
                     ?: error("cannot write $outUri")
+                log("saved $name")
                 main.post {
                     toast("Saved $name")
                     resetUi()
@@ -334,6 +349,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) {
         main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun log(msg: String) {
+        android.util.Log.i("VidClipper", msg)
+        runCatching { File(filesDir, "vidclipper.log").appendText("${System.currentTimeMillis()} $msg\n") }
+    }
+
+    /** Samples the main thread; dumps its stack to logcat/log if the UI freezes. */
+    private fun installWatchdog() {
+        val mainThread = Looper.getMainLooper().thread
+        main.post(hb)
+        Thread {
+            var last = -1
+            var stuck = 0
+            while (true) {
+                Thread.sleep(1000)
+                val cur = heartbeat.get()
+                if (cur == last) stuck++ else { stuck = 0; last = cur }
+                if (stuck >= 3) {
+                    val stack = Thread.getStackTrace(mainThread).joinToString("\n")
+                    log("MAIN STUCK:\n$stack")
+                    stuck = 0
+                }
+            }
+        }.apply { isDaemon = true; name = "watchdog" }.start()
     }
 
     /** Shows uncaught exceptions in a dialog (and saves them) so they can be reported. */
