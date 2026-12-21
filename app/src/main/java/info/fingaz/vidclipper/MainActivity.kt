@@ -368,7 +368,7 @@ class MainActivity : AppCompatActivity() {
                 val cur = heartbeat.get()
                 if (cur == last) stuck++ else { stuck = 0; last = cur }
                 if (stuck >= 3) {
-                    val stack = Thread.getStackTrace(mainThread).joinToString("\n")
+                    val stack = mainThread.stackTrace.joinToString("\n")
                     log("MAIN STUCK:\n$stack")
                     stuck = 0
                 }
