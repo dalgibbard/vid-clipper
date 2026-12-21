@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VidClipper</string>
+    <string name="no_file">No video received. Open a video from your file manager via \"Open with\".</string>
+    <string name="trim">Trim and save</string>
+    <string name="fast">Fast cut (stream copy, no re-encode)</string>
+    <string name="range">%1$s → %2$s  (%3$s)</string>
+</resources>
