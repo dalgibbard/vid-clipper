@@ -94,6 +94,8 @@ class MainActivity : AppCompatActivity() {
         trimButton = findViewById(R.id.trim)
         playButton = findViewById(R.id.play)
         progress = findViewById(R.id.progress)
+        findViewById<TextView>(R.id.version).text =
+            "VidClipper ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
         player = ExoPlayer.Builder(this).build()
         playerView.player = player
