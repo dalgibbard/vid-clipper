@@ -14,6 +14,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -21,6 +22,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.google.android.material.slider.Slider
 import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -84,6 +87,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashTrap()
         setContentView(R.layout.activity_main)
         playerView = findViewById(R.id.video)
         fileNameView = findViewById(R.id.fileName)
@@ -141,7 +145,7 @@ class MainActivity : AppCompatActivity() {
                 fileNameView.text = name
                 trimButton.isEnabled = true
                 playButton.isEnabled = true
-                val durSec = dur / 1000f
+                val durSec = (dur / 1000f).coerceAtLeast(0.5f)
                 startSlider.valueTo = durSec
                 endSlider.valueTo = durSec
                 startSlider.value = 0f
@@ -330,6 +334,29 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) {
         main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+    }
+
+    /** Shows uncaught exceptions in a dialog (and saves them) so they can be reported. */
+    private fun installCrashTrap() {
+        val mainThread = Looper.getMainLooper().thread
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            val sw = StringWriter()
+            e.printStackTrace(PrintWriter(sw))
+            val trace = sw.toString()
+            runCatching { File(filesDir, "last-crash.txt").writeText(trace) }
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val show = Runnable {
+                AlertDialog.Builder(this)
+                    .setTitle("VidClipper crashed")
+                    .setMessage(trace)
+                    .setPositiveButton("Close") { _, _ -> latch.countDown() }
+                    .setCancelable(false)
+                    .show()
+                if (t !== mainThread) latch.countDown()
+            }
+            if (t === mainThread) show.run() else main.post(show)
+            latch.await()
+        }
     }
 
     override fun onDestroy() {
