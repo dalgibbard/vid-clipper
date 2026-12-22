@@ -245,8 +245,10 @@ internal class TrimEngine(private val f: MediaFactory) {
                         if (size < 0) {
                             dec.queueInput(di, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             decEos = true
-                            enc.signalEndOfInputStream()
-                            encEos = true
+                            if (!encEos) {
+                                enc.signalEndOfInputStream()
+                                encEos = true
+                            }
                         } else {
                             dec.queueInput(di, 0, size, src.sampleTime, 0)
                             src.advance()
