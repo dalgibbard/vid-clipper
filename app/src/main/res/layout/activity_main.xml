@@ -17,8 +17,14 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             app:resize_mode="fit"
-            app:use_controller="true" />
+            app:use_controller="false" />
     </FrameLayout>
+
+    <SeekBar
+        android:id="@+id/playbackBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp" />
 
     <TextView
         android:id="@+id/fileName"

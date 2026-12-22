@@ -12,6 +12,7 @@ import android.provider.OpenableColumns
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var trimButton: Button
     private lateinit var playButton: Button
     private lateinit var progress: ProgressBar
+    private lateinit var playbackBar: SeekBar
 
     private var durationMs = 0
     private var busy = false
@@ -73,6 +75,13 @@ class MainActivity : AppCompatActivity() {
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+
+    private val playbackPoll = object : Runnable {
+        override fun run() {
+            playbackBar.progress = player.currentPosition.toInt()
+            main.postDelayed(this, 200)
+        }
+    }
 
     private val createDoc =
         registerForActivityResult(ActivityResultContracts.CreateDocument("video/*")) { uri ->
@@ -121,6 +130,15 @@ class MainActivity : AppCompatActivity() {
         trimButton = findViewById(R.id.trim)
         playButton = findViewById(R.id.play)
         progress = findViewById(R.id.progress)
+        playbackBar = findViewById(R.id.playbackBar)
+        playbackBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) player.seekTo(progress.toLong())
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
         findViewById<TextView>(R.id.version).text =
             "VidClipper ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
@@ -132,6 +150,10 @@ class MainActivity : AppCompatActivity() {
                 if (isPlaying) {
                     main.removeCallbacks(stopAtEnd)
                     main.post(stopAtEnd)
+                    main.removeCallbacks(playbackPoll)
+                    main.post(playbackPoll)
+                } else {
+                    main.removeCallbacks(playbackPoll)
                 }
             }
 
@@ -183,6 +205,7 @@ class MainActivity : AppCompatActivity() {
             startSlider.isEnabled = false
             endSlider.isEnabled = false
             zoomSlider.isEnabled = false
+            playbackBar.isEnabled = false
         } else {
             load(uri)
         }
@@ -220,6 +243,8 @@ class MainActivity : AppCompatActivity() {
                 startSlider.isEnabled = true
                 endSlider.isEnabled = true
                 zoomSlider.isEnabled = true
+                playbackBar.isEnabled = true
+                playbackBar.max = dur
                 startSlider.valueTo = durSec
                 endSlider.valueTo = durSec
                 startSlider.value = 0f
