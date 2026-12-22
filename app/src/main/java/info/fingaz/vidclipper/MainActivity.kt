@@ -129,6 +129,10 @@ class MainActivity : AppCompatActivity() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playButton.setText(if (isPlaying) R.string.pause else R.string.play)
+                if (isPlaying) {
+                    main.removeCallbacks(stopAtEnd)
+                    main.post(stopAtEnd)
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
