@@ -63,7 +63,16 @@ class MainActivity : AppCompatActivity() {
     /** Trim implementation; tests replace this to avoid touching real codecs. */
     internal var trimmer: (Context, Uri, File, Long, Long, String, Boolean) -> Unit =
         { ctx, uri, out, s, e, ext, fast ->
-            if (fast) Trimmer.fastCut(ctx, uri, out, s, e, ext) else Trimmer.reencode(ctx, uri, out, s, e, ext)
+            if (fast) {
+                Trimmer.fastCut(ctx, uri, out, s, e, ext)
+            } else {
+                runCatching { Trimmer.reencode(ctx, uri, out, s, e, ext) }.getOrElse { t ->
+                    if (t is android.media.MediaCodec.CodecException) {
+                        android.util.Log.w("VidClipper", "reencode CodecException, falling back to fast cut", t)
+                        Trimmer.fastCut(ctx, uri, out, s, e, ext)
+                    } else throw t
+                }
+            }
         }
 
     private val heartbeat = java.util.concurrent.atomic.AtomicInteger(0)
@@ -347,7 +356,8 @@ class MainActivity : AppCompatActivity() {
                 val sw = java.io.StringWriter()
                 t.printStackTrace(java.io.PrintWriter(sw))
                 log("trim failed: ${t.javaClass.simpleName}: ${t.message}\n$sw")
-                val msg = "Trim failed: ${t.javaClass.simpleName}: ${t.message}"
+                val code = (t as? android.media.MediaCodec.CodecException)?.errorCodeName
+                val msg = "Trim failed: ${t.javaClass.simpleName}${if (code != null) " ($code)" else ""}: ${t.message}"
                 main.post {
                     toast(msg)
                     resetUi()
