@@ -330,8 +330,8 @@ class MainActivityTest {
         end.value = 6f
         zoom.value = 50f
         shadowOf(Looper.getMainLooper()).idle()
-        // window [2.5,7.5] contains the selection, so handles stay and range narrows
-        assertEquals(7.5f, start.valueTo)
+        // anchored at start (4s): window [1.5,6.5] contains the selection, handles stay
+        assertEquals(6.5f, start.valueTo)
         assertEquals(4f, start.value)
         assertEquals(6f, end.value)
         c.destroy()

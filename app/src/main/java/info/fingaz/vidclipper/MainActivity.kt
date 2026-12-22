@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var durationMs = 0
     private var busy = false
     private var pendingOut: File? = null
+    private var zoomAnchorIsStart = true
 
     @Volatile
     private var alive = true
@@ -137,6 +138,7 @@ class MainActivity : AppCompatActivity() {
 
         startSlider.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
+                zoomAnchorIsStart = true
                 val newEnd = Clips.clampStart(value, endSlider.value)
                 if (newEnd != endSlider.value) endSlider.value = newEnd
                 player.seekTo(Clips.sec(value))
@@ -145,6 +147,7 @@ class MainActivity : AppCompatActivity() {
         }
         endSlider.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
+                zoomAnchorIsStart = false
                 val newStart = Clips.clampEnd(value, startSlider.value)
                 if (newStart != startSlider.value) startSlider.value = newStart
                 player.seekTo(Clips.sec(value))
@@ -253,7 +256,7 @@ class MainActivity : AppCompatActivity() {
         if (durationMs <= 0) return
         val sMs = startMs()
         val eMs = endMs()
-        val center = (sMs + eMs) / 2
+        val center = if (zoomAnchorIsStart) sMs else eMs
         val win = Clips.zoomWindow(durationMs.toLong(), zoomSlider.value.toInt(), center)
         // Never shrink below the current selection so zooming never moves the handles.
         val ws = minOf(win[0], sMs)
