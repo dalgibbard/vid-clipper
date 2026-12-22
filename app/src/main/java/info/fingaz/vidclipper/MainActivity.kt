@@ -179,6 +179,7 @@ class MainActivity : AppCompatActivity() {
             fileNameView.text = getString(R.string.no_file)
             trimButton.isEnabled = false
             playButton.isEnabled = false
+            playerView.useController = false
         } else {
             load(uri)
         }
@@ -212,6 +213,7 @@ class MainActivity : AppCompatActivity() {
                 playButton.isEnabled = true
                 val durSec = Clips.durationSec(dur)
                 zoomSlider.value = 0f
+                playerView.useController = true
                 startSlider.valueTo = durSec
                 endSlider.valueTo = durSec
                 startSlider.value = 0f
