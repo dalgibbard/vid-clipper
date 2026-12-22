@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -49,6 +50,9 @@ class MainActivity : AppCompatActivity() {
     private var durationMs = 0
     private var busy = false
     private var pendingOut: File? = null
+
+    @Volatile
+    private var alive = true
 
     private val heartbeat = java.util.concurrent.atomic.AtomicInteger(0)
     private val hb = object : Runnable {
@@ -112,6 +116,16 @@ class MainActivity : AppCompatActivity() {
 
         player = ExoPlayer.Builder(this).build()
         playerView.player = player
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playButton.setText(if (isPlaying) R.string.pause else R.string.play)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                log("player error: ${error.errorCodeName} ${error.message}")
+                toast("Cannot play: ${error.errorCodeName}")
+            }
+        })
 
         startSlider.addOnChangeListener { _, value, fromUser ->
             if (fromUser && value > endSlider.value) endSlider.value = value
@@ -128,9 +142,7 @@ class MainActivity : AppCompatActivity() {
         playButton.setOnClickListener { togglePlay() }
         trimButton.setOnClickListener { startTrim() }
 
-        val uri = intent.data
-            ?: (if (intent.action == Intent.ACTION_SEND)
-                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri else null)
+        val uri = intentUri(intent)
         log("onCreate uri=$uri")
         if (uri == null) {
             fileNameView.text = getString(R.string.no_file)
@@ -140,6 +152,18 @@ class MainActivity : AppCompatActivity() {
             load(uri)
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val uri = intentUri(intent)
+        log("onNewIntent uri=$uri")
+        if (uri != null) load(uri)
+    }
+
+    private fun intentUri(intent: Intent): Uri? = intent.data
+        ?: (if (intent.action == Intent.ACTION_SEND)
+            androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null)
 
     private fun sec(v: Float): Long = (v * 1000).toLong()
 
@@ -173,14 +197,12 @@ class MainActivity : AppCompatActivity() {
     private fun togglePlay() {
         if (player.isPlaying) {
             player.pause()
-            playButton.setText(R.string.play)
             return
         }
         val s = startMs()
         val e = endMs()
         if (player.currentPosition < s || player.currentPosition >= e) player.seekTo(s)
         player.play()
-        playButton.setText(R.string.pause)
         main.removeCallbacks(stopAtEnd)
         main.post(stopAtEnd)
     }
@@ -193,14 +215,16 @@ class MainActivity : AppCompatActivity() {
         uri.lastPathSegment ?: "video"
     }
 
-    private fun durationOf(uri: Uri): Int = try {
+    private fun durationOf(uri: Uri): Int {
         val r = MediaMetadataRetriever()
-        r.setDataSource(this, uri)
-        val d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull() ?: 0
-        r.release()
-        d
-    } catch (_: Exception) {
-        0
+        return try {
+            r.setDataSource(this, uri)
+            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull() ?: 0
+        } catch (_: Exception) {
+            0
+        } finally {
+            runCatching { r.release() }
+        }
     }
 
     private fun updateTime() {
@@ -230,6 +254,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 doTrim(uri, s, e, fast)
             } catch (t: Throwable) {
+                log("trim failed: ${t.message}")
                 main.post {
                     toast("Trim failed: ${t.message}")
                     resetUi()
@@ -268,28 +293,35 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             else -> {
+                // Try to write next to the original; fall back to the system
+                // save picker when the URI grant is read-only.
                 val parent = treeParent(uri) ?: mediaParent(uri)
-                if (parent == null) {
-                    pendingOut = outCache
-                    main.post { createDoc.launch("${base}_1.$outExt") }
-                    return
+                if (parent != null) {
+                    try {
+                        val taken = childNames(parent)
+                        var n = 1
+                        lateinit var name: String
+                        do {
+                            name = "${base}_$n.$outExt"
+                            n++
+                        } while (name in taken)
+                        val outUri = DocumentsContract.createDocument(contentResolver, parent, mimeOf(ext), name)
+                        if (outUri != null) {
+                            contentResolver.openOutputStream(outUri)?.use { outCache.inputStream().copyTo(it) }
+                                ?: error("cannot write $outUri")
+                            log("saved $name")
+                            main.post {
+                                toast("Saved $name")
+                                resetUi()
+                            }
+                            return
+                        }
+                    } catch (t: Throwable) {
+                        log("direct save failed: ${t.message}")
+                    }
                 }
-                val taken = childNames(parent)
-                var n = 1
-                lateinit var name: String
-                do {
-                    name = "${base}_$n.$outExt"
-                    n++
-                } while (name in taken)
-                val outUri = DocumentsContract.createDocument(contentResolver, parent, mimeOf(ext), name)
-                    ?: error("createDocument failed")
-                contentResolver.openOutputStream(outUri)?.use { outCache.inputStream().copyTo(it) }
-                    ?: error("cannot write $outUri")
-                log("saved $name")
-                main.post {
-                    toast("Saved $name")
-                    resetUi()
-                }
+                pendingOut = outCache
+                main.post { createDoc.launch("${base}_1.$outExt") }
             }
         }
     }
@@ -363,7 +395,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             var last = -1
             var stuck = 0
-            while (true) {
+            while (alive) {
                 Thread.sleep(1000)
                 val cur = heartbeat.get()
                 if (cur == last) stuck++ else { stuck = 0; last = cur }
@@ -376,7 +408,11 @@ class MainActivity : AppCompatActivity() {
         }.apply { isDaemon = true; name = "watchdog" }.start()
     }
 
-    /** Shows uncaught exceptions in a dialog (and saves them) so they can be reported. */
+    /**
+     * Shows uncaught exceptions in a dialog (and saves them) so they can be
+     * reported. On the main thread the handler keeps a nested looper alive so
+     * the dialog stays interactive; nothing blocks waiting on it.
+     */
     private fun installCrashTrap() {
         val mainThread = Looper.getMainLooper().thread
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
@@ -384,23 +420,34 @@ class MainActivity : AppCompatActivity() {
             e.printStackTrace(PrintWriter(sw))
             val trace = sw.toString()
             runCatching { File(filesDir, "last-crash.txt").writeText(trace) }
-            val latch = java.util.concurrent.CountDownLatch(1)
+            android.util.Log.e("VidClipper", "CRASH on ${t.name}", e)
+            val onMain = t === mainThread
             val show = Runnable {
-                AlertDialog.Builder(this)
-                    .setTitle("VidClipper crashed")
-                    .setMessage(trace)
-                    .setPositiveButton("Close") { _, _ -> latch.countDown() }
-                    .setCancelable(false)
-                    .show()
-                if (t !== mainThread) latch.countDown()
+                runCatching {
+                    AlertDialog.Builder(this)
+                        .setTitle("VidClipper crashed")
+                        .setMessage(trace)
+                        .setPositiveButton("Close") { _, _ ->
+                            if (onMain) Looper.getMainLooper().quit()
+                        }
+                        .setCancelable(false)
+                        .show()
+                }
             }
-            if (t === mainThread) show.run() else main.post(show)
-            latch.await()
+            if (onMain) {
+                show.run()
+                Looper.loop()
+            } else {
+                main.post(show)
+            }
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        alive = false
+        main.removeCallbacks(hb)
+        main.removeCallbacks(stopAtEnd)
         player.release()
     }
 }
