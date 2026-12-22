@@ -356,7 +356,7 @@ class MainActivity : AppCompatActivity() {
                 val sw = java.io.StringWriter()
                 t.printStackTrace(java.io.PrintWriter(sw))
                 log("trim failed: ${t.javaClass.simpleName}: ${t.message}\n$sw")
-                val code = (t as? android.media.MediaCodec.CodecException)?.errorCodeName
+                val code = (t as? android.media.MediaCodec.CodecException)?.getErrorCodeName()
                 val msg = "Trim failed: ${t.javaClass.simpleName}${if (code != null) " ($code)" else ""}: ${t.message}"
                 main.post {
                     toast(msg)
