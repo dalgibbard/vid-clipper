@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private var durationMs = 0
     private var busy = false
     private var pendingOut: File? = null
+    private var pendingName: String? = null
     private var zoomAnchorIsStart = true
     private var lastPreviewSeek = 0L
 
@@ -89,12 +90,13 @@ class MainActivity : AppCompatActivity() {
             if (uri != null && f != null) {
                 try {
                     contentResolver.openOutputStream(uri)?.use { f.inputStream().copyTo(it) }
-                    toast("Saved ${uri.lastPathSegment}")
+                    toast("Saved ${pendingName ?: uri.lastPathSegment}")
                 } catch (t: Throwable) {
                     toast("Save failed: ${t.message}")
                 }
             }
             pendingOut = null
+            pendingName = null
             resetUi()
         }
 
@@ -342,9 +344,11 @@ class MainActivity : AppCompatActivity() {
             try {
                 doTrim(uri, s, e, fast)
             } catch (t: Throwable) {
-                log("trim failed: ${t.message}")
+                val sw = java.io.StringWriter()
+                t.printStackTrace(java.io.PrintWriter(sw))
+                log("trim failed: ${t.javaClass.simpleName}: ${t.message}\n$sw")
                 main.post {
-                    toast("Trim failed: ${t.message}")
+                    toast("Trim failed: ${t.javaClass.simpleName}: ${t.message ?: \"no detail\"}")
                     resetUi()
                 }
             }
@@ -396,6 +400,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 pendingOut = outCache
+                pendingName = name
                 main.post { createDoc.launch(Clips.outputName(base, ext, 1)) }
             }
         }
