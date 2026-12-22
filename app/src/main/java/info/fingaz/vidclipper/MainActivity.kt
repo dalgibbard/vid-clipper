@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var busy = false
     private var pendingOut: File? = null
     private var zoomAnchorIsStart = true
+    private var lastPreviewSeek = 0L
 
     @Volatile
     private var alive = true
@@ -141,7 +142,7 @@ class MainActivity : AppCompatActivity() {
                 zoomAnchorIsStart = true
                 val newEnd = Clips.clampStart(value, endSlider.value)
                 if (newEnd != endSlider.value) endSlider.value = newEnd
-                player.seekTo(Clips.sec(value))
+                previewSeek(Clips.sec(value))
             }
             updateTime()
         }
@@ -150,12 +151,19 @@ class MainActivity : AppCompatActivity() {
                 zoomAnchorIsStart = false
                 val newStart = Clips.clampEnd(value, startSlider.value)
                 if (newStart != startSlider.value) startSlider.value = newStart
-                player.seekTo(Clips.sec(value))
+                previewSeek(Clips.sec(value))
             }
             updateTime()
         }
 
         zoomSlider.addOnChangeListener { _, _, _ -> applyZoom() }
+
+        val endSeek = object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) {}
+            override fun onStopTrackingTouch(slider: Slider) { player.seekTo(Clips.sec(slider.value)) }
+        }
+        startSlider.addOnSliderTouchListener(endSeek)
+        endSlider.addOnSliderTouchListener(endSeek)
 
         findViewById<Button>(R.id.open).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
         playButton.setOnClickListener { togglePlay() }
@@ -249,6 +257,14 @@ class MainActivity : AppCompatActivity() {
         val s = startMs()
         val e = endMs()
         timeView.text = getString(R.string.range, Clips.fmt(s), Clips.fmt(e), Clips.fmt(e - s))
+    }
+
+    /** Throttled preview seek so a fast drag doesn't cancel/restart ExoPlayer seeks. */
+    private fun previewSeek(posMs: Long) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastPreviewSeek < 60) return
+        lastPreviewSeek = now
+        player.seekTo(posMs)
     }
 
     /** Narrows/widens the trim-slider window around the current selection. */
