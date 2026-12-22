@@ -48,7 +48,7 @@
         android:id="@+id/startSlider"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:stepSize="0.05"
+        android:stepSize="0"
         android:value="0"
         android:valueFrom="0"
         android:valueTo="1" />
@@ -63,7 +63,7 @@
         android:id="@+id/endSlider"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:stepSize="0.05"
+        android:stepSize="0"
         android:value="1"
         android:valueFrom="0"
         android:valueTo="1" />

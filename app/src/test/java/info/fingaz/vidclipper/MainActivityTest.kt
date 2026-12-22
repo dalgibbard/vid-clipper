@@ -292,6 +292,21 @@ class MainActivityTest {
     }
 
     @Test
+    fun sliderAcceptsNonMultipleRangeWithStepZero() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val end = act.findViewById<Slider>(R.id.endSlider)
+        end.valueTo = 8.014f
+        end.value = 8.014f
+        // force the draw path that validates step size (crashed with stepSize 0.05)
+        end.measure(0, 0)
+        end.layout(0, 0, 100, 100)
+        end.draw(android.graphics.Canvas())
+        c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
     fun watchdogLogsStuckMainThread() {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val act = c.get()
