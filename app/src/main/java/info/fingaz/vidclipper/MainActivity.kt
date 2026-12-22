@@ -347,8 +347,9 @@ class MainActivity : AppCompatActivity() {
                 val sw = java.io.StringWriter()
                 t.printStackTrace(java.io.PrintWriter(sw))
                 log("trim failed: ${t.javaClass.simpleName}: ${t.message}\n$sw")
+                val msg = "Trim failed: ${t.javaClass.simpleName}: ${t.message}"
                 main.post {
-                    toast("Trim failed: ${t.javaClass.simpleName}: ${t.message ?: \"no detail\"}")
+                    toast(msg)
                     resetUi()
                 }
             }
