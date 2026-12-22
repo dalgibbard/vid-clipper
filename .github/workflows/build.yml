@@ -13,8 +13,12 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v3
-      - run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - run: ./gradlew testDebugUnitTest jacocoTestReport assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: vidclipper-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: app/build/reports/jacoco/jacocoTestReport/html

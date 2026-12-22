@@ -18,3 +18,17 @@ Android 7+. No permissions required.
 
 Needs Android SDK platform 34. APK lands in `app/build/outputs/apk/debug/`.
 CI builds the same APK on every push (Actions artifact `vidclipper-debug`).
+
+## Tests
+
+    ./gradlew testDebugUnitTest jacocoTestReport
+
+JUnit + Robolectric tests cover the naming/range helpers (`Clips`), the trim
+engine logic (`TrimEngine` via fake extractor/codec/muxer doubles) and the
+activity flow (intents, sliders, trim, save-beside-original for file:// and
+content:// URIs, save-picker fallback, watchdog). HTML report at
+`app/build/reports/jacoco/jacocoTestReport/html/index.html`.
+
+The thin real `MediaExtractor`/`MediaCodec`/`MediaMuxer` adapters
+(`RealSource`/`RealCodec`/`RealMuxer`) only run on a device and are not
+exercised by unit tests. Current line coverage: ~82%.

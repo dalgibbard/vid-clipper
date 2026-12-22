@@ -1,5 +1,6 @@
 package info.fingaz.vidclipper
 
+import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -25,7 +26,6 @@ import com.google.android.material.slider.Slider
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -53,6 +53,12 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var alive = true
+
+    /** Trim implementation; tests replace this to avoid touching real codecs. */
+    internal var trimmer: (Context, Uri, File, Long, Long, String, Boolean) -> Unit =
+        { ctx, uri, out, s, e, ext, fast ->
+            if (fast) Trimmer.fastCut(ctx, uri, out, s, e, ext) else Trimmer.reencode(ctx, uri, out, s, e, ext)
+        }
 
     private val heartbeat = java.util.concurrent.atomic.AtomicInteger(0)
     private val hb = object : Runnable {
@@ -128,13 +134,19 @@ class MainActivity : AppCompatActivity() {
         })
 
         startSlider.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && value > endSlider.value) endSlider.value = value
-            if (fromUser) player.seekTo(sec(value))
+            if (fromUser) {
+                val newEnd = Clips.clampStart(value, endSlider.value)
+                if (newEnd != endSlider.value) endSlider.value = newEnd
+                player.seekTo(Clips.sec(value))
+            }
             updateTime()
         }
         endSlider.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && value < startSlider.value) startSlider.value = value
-            if (fromUser) player.seekTo(sec(value))
+            if (fromUser) {
+                val newStart = Clips.clampEnd(value, startSlider.value)
+                if (newStart != startSlider.value) startSlider.value = newStart
+                player.seekTo(Clips.sec(value))
+            }
             updateTime()
         }
 
@@ -165,10 +177,8 @@ class MainActivity : AppCompatActivity() {
         ?: (if (intent.action == Intent.ACTION_SEND)
             androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null)
 
-    private fun sec(v: Float): Long = (v * 1000).toLong()
-
-    private fun startMs(): Long = sec(startSlider.value)
-    private fun endMs(): Long = sec(endSlider.value)
+    private fun startMs(): Long = Clips.sec(startSlider.value)
+    private fun endMs(): Long = Clips.sec(endSlider.value)
 
     private fun load(uri: Uri) {
         log("load $uri")
@@ -181,7 +191,7 @@ class MainActivity : AppCompatActivity() {
                 fileNameView.text = name
                 trimButton.isEnabled = true
                 playButton.isEnabled = true
-                val durSec = (dur / 1000f).coerceAtLeast(0.5f)
+                val durSec = Clips.durationSec(dur)
                 startSlider.valueTo = durSec
                 endSlider.valueTo = durSec
                 startSlider.value = 0f
@@ -230,11 +240,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateTime() {
         val s = startMs()
         val e = endMs()
-        timeView.text = getString(R.string.range, fmt(s), fmt(e), fmt(e - s))
+        timeView.text = getString(R.string.range, Clips.fmt(s), Clips.fmt(e), Clips.fmt(e - s))
     }
-
-    private fun fmt(ms: Long): String =
-        String.format(Locale.US, "%d:%06.3f", ms / 1000, (ms % 1000) / 1000.0)
 
     private fun startTrim() {
         val uri = player.currentMediaItem?.localConfiguration?.uri ?: return
@@ -265,26 +272,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun doTrim(uri: Uri, startMs: Long, endMs: Long, fast: Boolean) {
         val inName = queryName(uri)
-        val ext = inName.substringAfterLast('.', "").lowercase()
-        val base = inName.substringBeforeLast('.', inName)
-        val outExt = ext.ifEmpty { "mp4" }
+        val (base, ext) = Clips.splitName(inName)
+        val outExt = Clips.outputExt(ext)
 
         val outCache = File(cacheDir, "out.$outExt")
-        if (fast) {
-            Trimmer.fastCut(this, uri, outCache, startMs * 1000, endMs * 1000, outExt)
-        } else {
-            Trimmer.reencode(this, uri, outCache, startMs * 1000, endMs * 1000, outExt)
-        }
+        trimmer(this, uri, outCache, startMs * 1000, endMs * 1000, outExt, fast)
 
         when (uri.scheme) {
             "file" -> {
                 val dir = File(uri.path ?: error("no path")).parentFile ?: error("no parent dir")
-                var n = 1
-                lateinit var f: File
-                do {
-                    f = File(dir, "${base}_$n.$outExt")
-                    n++
-                } while (f.exists())
+                val n = Clips.nextFreeNumber(base, ext) { File(dir, it).exists() }
+                val f = File(dir, Clips.outputName(base, ext, n))
                 outCache.copyTo(f, overwrite = true)
                 log("saved ${f.name}")
                 main.post {
@@ -299,13 +297,9 @@ class MainActivity : AppCompatActivity() {
                 if (parent != null) {
                     try {
                         val taken = childNames(parent)
-                        var n = 1
-                        lateinit var name: String
-                        do {
-                            name = "${base}_$n.$outExt"
-                            n++
-                        } while (name in taken)
-                        val outUri = DocumentsContract.createDocument(contentResolver, parent, mimeOf(ext), name)
+                        val n = Clips.nextFreeNumber(base, ext) { it in taken }
+                        val name = Clips.outputName(base, ext, n)
+                        val outUri = DocumentsContract.createDocument(contentResolver, parent, Clips.mimeOf(ext), name)
                         if (outUri != null) {
                             contentResolver.openOutputStream(outUri)?.use { outCache.inputStream().copyTo(it) }
                                 ?: error("cannot write $outUri")
@@ -321,16 +315,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 pendingOut = outCache
-                main.post { createDoc.launch("${base}_1.$outExt") }
+                main.post { createDoc.launch(Clips.outputName(base, ext, 1)) }
             }
         }
     }
 
     /** Folder document URI for the original's parent, via its document tree. */
     private fun treeParent(uri: Uri): Uri? = try {
-        val tree = DocumentsContract.getTreeDocumentId(uri)
-        val parent = tree.substringBeforeLast('/', "")
-        if (parent.isEmpty()) null else DocumentsContract.buildDocumentUriUsingTree(uri, parent)
+        val parent = Clips.parentTreeId(DocumentsContract.getTreeDocumentId(uri))
+        if (parent == null) null else DocumentsContract.buildDocumentUriUsingTree(uri, parent)
     } catch (_: Exception) {
         null
     }
@@ -362,15 +355,6 @@ class MainActivity : AppCompatActivity() {
         } ?: emptySet()
     } catch (_: Exception) {
         emptySet()
-    }
-
-    private fun mimeOf(ext: String): String = when (ext) {
-        "mkv" -> "video/x-matroska"
-        "mov" -> "video/quicktime"
-        "webm" -> "video/webm"
-        "3gp" -> "video/3gpp"
-        "m4v" -> "video/x-m4v"
-        else -> "video/mp4"
     }
 
     private fun resetUi() {
