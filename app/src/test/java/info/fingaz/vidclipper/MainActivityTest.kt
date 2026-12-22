@@ -326,10 +326,14 @@ class MainActivityTest {
         val end = act.findViewById<Slider>(R.id.endSlider)
         val zoom = act.findViewById<Slider>(R.id.zoomSlider)
         val start = act.findViewById<Slider>(R.id.startSlider)
-        end.value = 10f
+        start.value = 4f
+        end.value = 6f
         zoom.value = 50f
         shadowOf(Looper.getMainLooper()).idle()
+        // window [2.5,7.5] contains the selection, so handles stay and range narrows
         assertEquals(7.5f, start.valueTo)
+        assertEquals(4f, start.value)
+        assertEquals(6f, end.value)
         c.destroy()
     }
 

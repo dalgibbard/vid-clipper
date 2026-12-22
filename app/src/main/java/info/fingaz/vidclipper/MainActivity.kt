@@ -251,19 +251,21 @@ class MainActivity : AppCompatActivity() {
     /** Narrows/widens the trim-slider window around the current selection. */
     private fun applyZoom() {
         if (durationMs <= 0) return
-        val center = ((startSlider.value + endSlider.value) / 2 * 1000).toLong()
+        val sMs = startMs()
+        val eMs = endMs()
+        val center = (sMs + eMs) / 2
         val win = Clips.zoomWindow(durationMs.toLong(), zoomSlider.value.toInt(), center)
-        val sSec = win[0] / 1000f
-        val eSec = win[1] / 1000f
-        val sv = startSlider.value.coerceIn(sSec, eSec)
-        val ev = endSlider.value.coerceIn(sSec, eSec)
-        // valueTo/valueFrom clamp the current value internally, so this order is safe.
+        // Never shrink below the current selection so zooming never moves the handles.
+        val ws = minOf(win[0], sMs)
+        val we = maxOf(win[1], eMs)
+        val sSec = ws / 1000f
+        val eSec = we / 1000f
         startSlider.valueTo = eSec
         startSlider.valueFrom = sSec
-        startSlider.value = sv
+        startSlider.value = sMs / 1000f
         endSlider.valueTo = eSec
         endSlider.valueFrom = sSec
-        endSlider.value = ev
+        endSlider.value = eMs / 1000f
         updateTime()
     }
 
