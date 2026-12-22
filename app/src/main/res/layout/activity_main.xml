@@ -54,6 +54,8 @@
         android:id="@+id/startSlider"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        app:trackActiveColor="#33FFFFFF"
+        app:trackColor="#80FFFFFF"
         android:stepSize="0"
         android:value="0"
         android:valueFrom="0"

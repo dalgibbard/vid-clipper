@@ -239,7 +239,6 @@ class MainActivity : AppCompatActivity() {
                 playButton.isEnabled = true
                 val durSec = Clips.durationSec(dur)
                 zoomSlider.value = 0f
-                playerView.useController = true
                 startSlider.isEnabled = true
                 endSlider.isEnabled = true
                 zoomSlider.isEnabled = true
