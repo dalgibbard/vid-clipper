@@ -180,6 +180,9 @@ class MainActivity : AppCompatActivity() {
             trimButton.isEnabled = false
             playButton.isEnabled = false
             playerView.useController = false
+            startSlider.isEnabled = false
+            endSlider.isEnabled = false
+            zoomSlider.isEnabled = false
         } else {
             load(uri)
         }
@@ -214,6 +217,9 @@ class MainActivity : AppCompatActivity() {
                 val durSec = Clips.durationSec(dur)
                 zoomSlider.value = 0f
                 playerView.useController = true
+                startSlider.isEnabled = true
+                endSlider.isEnabled = true
+                zoomSlider.isEnabled = true
                 startSlider.valueTo = durSec
                 endSlider.valueTo = durSec
                 startSlider.value = 0f
