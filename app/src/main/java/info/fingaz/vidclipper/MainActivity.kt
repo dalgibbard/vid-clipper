@@ -401,7 +401,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 pendingOut = outCache
-                pendingName = name
+                pendingName = Clips.outputName(base, ext, 1)
                 main.post { createDoc.launch(Clips.outputName(base, ext, 1)) }
             }
         }
