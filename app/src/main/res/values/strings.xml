@@ -6,6 +6,6 @@
     <string name="open">Open video</string>
     <string name="play">Play selection</string>
     <string name="pause">Pause</string>
-    <string name="fast">Fast cut (stream copy, no re-encode)</string>
+    <string name="fast">Fast cut (snap start to keyframe). Untick for frame-accurate cut on any frame.</string>
     <string name="range">%1$s → %2$s  (%3$s)</string>
 </resources>

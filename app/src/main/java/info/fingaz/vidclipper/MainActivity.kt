@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fileNameView: TextView
     private lateinit var startSlider: Slider
     private lateinit var endSlider: Slider
+    private lateinit var zoomSlider: Slider
     private lateinit var timeView: TextView
     private lateinit var fastCheck: CheckBox
     private lateinit var trimButton: Button
@@ -112,6 +113,7 @@ class MainActivity : AppCompatActivity() {
         fileNameView = findViewById(R.id.fileName)
         startSlider = findViewById(R.id.startSlider)
         endSlider = findViewById(R.id.endSlider)
+        zoomSlider = findViewById(R.id.zoomSlider)
         timeView = findViewById(R.id.time)
         fastCheck = findViewById(R.id.fast)
         trimButton = findViewById(R.id.trim)
@@ -149,6 +151,8 @@ class MainActivity : AppCompatActivity() {
             }
             updateTime()
         }
+
+        zoomSlider.addOnChangeListener { _, _, _ -> applyZoom() }
 
         findViewById<Button>(R.id.open).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
         playButton.setOnClickListener { togglePlay() }
@@ -192,6 +196,7 @@ class MainActivity : AppCompatActivity() {
                 trimButton.isEnabled = true
                 playButton.isEnabled = true
                 val durSec = Clips.durationSec(dur)
+                zoomSlider.value = 0f
                 startSlider.valueTo = durSec
                 endSlider.valueTo = durSec
                 startSlider.value = 0f
@@ -241,6 +246,25 @@ class MainActivity : AppCompatActivity() {
         val s = startMs()
         val e = endMs()
         timeView.text = getString(R.string.range, Clips.fmt(s), Clips.fmt(e), Clips.fmt(e - s))
+    }
+
+    /** Narrows/widens the trim-slider window around the current selection. */
+    private fun applyZoom() {
+        if (durationMs <= 0) return
+        val center = ((startSlider.value + endSlider.value) / 2 * 1000).toLong()
+        val win = Clips.zoomWindow(durationMs.toLong(), zoomSlider.value.toInt(), center)
+        val sSec = win[0] / 1000f
+        val eSec = win[1] / 1000f
+        val sv = startSlider.value.coerceIn(sSec, eSec)
+        val ev = endSlider.value.coerceIn(sSec, eSec)
+        // valueTo/valueFrom clamp the current value internally, so this order is safe.
+        startSlider.valueTo = eSec
+        startSlider.valueFrom = sSec
+        startSlider.value = sv
+        endSlider.valueTo = eSec
+        endSlider.valueFrom = sSec
+        endSlider.value = ev
+        updateTime()
     }
 
     private fun startTrim() {

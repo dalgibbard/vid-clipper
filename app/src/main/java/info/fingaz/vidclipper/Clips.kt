@@ -46,6 +46,18 @@ object Clips {
     /** Slider upper bound for a duration in ms; never 0 because Slider requires valueTo > valueFrom. */
     fun durationSec(durMs: Int): Float = (durMs / 1000f).coerceAtLeast(0.5f)
 
+    /** [start,end] window (ms) for the trim sliders at a given zoom level (0=full, 100=tiny). */
+    fun zoomWindow(durationMs: Long, zoomPct: Int, centerMs: Long): LongArray {
+        if (durationMs <= 0) return longArrayOf(0, 0)
+        val frac = (100 - zoomPct.coerceIn(0, 100)) / 100.0
+        val w = (durationMs.toDouble() * frac).coerceAtLeast(1.0)
+        var s = centerMs.toDouble() - w / 2.0
+        var e = s + w
+        if (s < 0) { s = 0.0; e = w }
+        if (e > durationMs) { e = durationMs.toDouble(); s = durationMs.toDouble() - w }
+        return longArrayOf(s.toLong(), e.toLong())
+    }
+
     /**
      * Parent folder id for a document id: "primary:Movies/clip.mp4" -> "primary:Movies",
      * "primary:clip.mp4" -> "primary:". Null when the id has no volume prefix.

@@ -307,6 +307,33 @@ class MainActivityTest {
     }
 
     @Test
+    fun zoomWindowMath() {
+        assertEquals(0L, Clips.zoomWindow(10000, 0, 5000)[0])
+        assertEquals(10000L, Clips.zoomWindow(10000, 0, 5000)[1])
+        val w = Clips.zoomWindow(10000, 90, 5000)
+        assertEquals(4500L, w[0]); assertEquals(5500L, w[1])
+        val e = Clips.zoomWindow(10000, 90, 500)
+        assertEquals(0L, e[0]); assertEquals(1000L, e[1])
+        val r = Clips.zoomWindow(10000, 90, 9500)
+        assertEquals(9000L, r[0]); assertEquals(10000L, r[1])
+    }
+
+    @Test
+    fun zoomSliderNarrowsTrimRange() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        MainActivity::class.java.getDeclaredField("durationMs").apply { isAccessible = true }.setInt(act, 10000)
+        val end = act.findViewById<Slider>(R.id.endSlider)
+        val zoom = act.findViewById<Slider>(R.id.zoomSlider)
+        val start = act.findViewById<Slider>(R.id.startSlider)
+        end.value = 10f
+        zoom.value = 50f
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(7.5f, start.valueTo)
+        c.destroy()
+    }
+
+    @Test
     fun watchdogLogsStuckMainThread() {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val act = c.get()
