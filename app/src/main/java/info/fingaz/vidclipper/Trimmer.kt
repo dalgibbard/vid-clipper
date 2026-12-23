@@ -224,12 +224,18 @@ internal class TrimEngine(private val f: MediaFactory) {
                 w,
                 h
             ).apply {
-                setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
-                setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                setInteger(
+                    MediaFormat.KEY_BIT_RATE,
+                    inFmt.getInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
+                )
+                setInteger(MediaFormat.KEY_FRAME_RATE, inFmt.getInteger(MediaFormat.KEY_FRAME_RATE, 30))
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                 setInteger(
                     MediaFormat.KEY_COLOR_FORMAT,
-                    MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
+                    inFmt.getInteger(
+                        MediaFormat.KEY_COLOR_FORMAT,
+                        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
+                    )
                 )
             }
         }
