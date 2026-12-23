@@ -87,6 +87,18 @@ class TimelineState {
         viewEndUs = ns + w
     }
 
+    /** Restores a previously saved visible window (clamped). */
+    fun setWindow(s: Long, e: Long) {
+        if (durationUs <= 0) return
+        var ws = s.coerceIn(0, durationUs)
+        var we = e.coerceIn(0, durationUs)
+        if (we <= ws) return
+        if (we - ws < minWindowUs) we = (ws + minWindowUs).coerceAtMost(durationUs)
+        if (we - ws < minWindowUs) ws = (we - minWindowUs).coerceAtLeast(0)
+        viewStartUs = ws
+        viewEndUs = we
+    }
+
     /** Zooms a window around the start or end handle (long-press handle). */
     fun zoomToHandle(startHandle: Boolean, windowUs: Long = (durationUs / 6).coerceAtLeast(MIN_WINDOW_US)) {
         if (durationUs <= 0) return
@@ -139,10 +151,16 @@ class TimelineView @JvmOverloads constructor(
     private var lastX = 0f
     private var downX = 0f
     private var moved = false
+    private var holdZoom = false
+    private var preHoldStart = 0L
+    private var preHoldEnd = 0L
 
     private val handler = Handler(Looper.getMainLooper())
     private val longPress = Runnable {
         if (mode == MODE_START || mode == MODE_END) {
+            preHoldStart = state.viewStartUs
+            preHoldEnd = state.viewEndUs
+            holdZoom = true
             state.zoomToHandle(mode == MODE_START)
             notifyWindow()
             invalidate()
@@ -228,6 +246,7 @@ class TimelineView @JvmOverloads constructor(
                 downX = event.x
                 lastX = event.x
                 moved = false
+                holdZoom = false
                 val sx = state.usToX(state.startUs) * w
                 val ex = state.usToX(state.endUs) * w
                 val dStart = kotlin.math.abs(event.x - sx)
@@ -277,6 +296,12 @@ class TimelineView @JvmOverloads constructor(
                 handler.removeCallbacks(longPress)
                 if (mode == MODE_SCRUB && !moved) {
                     onScrub?.invoke(state.xToUs(event.x / w))
+                }
+                if (holdZoom) {
+                    holdZoom = false
+                    state.setWindow(preHoldStart, preHoldEnd)
+                    notifyWindow()
+                    invalidate()
                 }
                 mode = NONE
                 performClick()

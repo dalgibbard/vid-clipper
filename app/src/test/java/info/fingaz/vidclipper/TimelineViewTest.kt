@@ -110,7 +110,7 @@ class TimelineViewTest {
     }
 
     @Test
-    fun longPressOnHandleZoomsAroundIt() {
+    fun longPressOnHandleZoomsWhileHeldAndRestoresOnRelease() {
         val v = view()
         var windowCalls = 0
         v.onWindowChanged = { _, _ -> windowCalls++ }
@@ -119,6 +119,9 @@ class TimelineViewTest {
         assertTrue(v.state.isZoomed())
         assertTrue(windowCalls > 0)
         v.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, 2f, 0L, 500L))
+        assertFalse(v.state.isZoomed())
+        assertEquals(0L, v.state.viewStartUs)
+        assertEquals(10_000_000L, v.state.viewEndUs)
     }
 
     @Test

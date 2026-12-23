@@ -128,6 +128,23 @@ class TimelineStateTest {
     }
 
     @Test
+    fun setWindowClampsAndEnforcesMinimum() {
+        val s = state()
+        s.setWindow(2_000_000L, 4_000_000L)
+        assertEquals(2_000_000L, s.viewStartUs)
+        assertEquals(4_000_000L, s.viewEndUs)
+        s.setWindow(3_000_000L, 3_000_000L) // empty window ignored
+        assertEquals(4_000_000L, s.viewEndUs)
+        s.setWindow(-1_000_000L, 100_000_000L)
+        assertEquals(0L, s.viewStartUs)
+        assertEquals(10_000_000L, s.viewEndUs)
+        s.setWindow(1_000_000L, 1_100_000L) // tiny window grows to minimum
+        assertEquals(TimelineState.MIN_WINDOW_US, s.viewEndUs - s.viewStartUs)
+        val z = TimelineState().apply { reset(0) }
+        z.setWindow(0, 1)
+    }
+
+    @Test
     fun zoomToHandleCentresOnStartOrEnd() {
         val s = state()
         s.setRange(4_000_000L, 6_000_000L)
