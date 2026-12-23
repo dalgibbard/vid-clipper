@@ -202,6 +202,13 @@ internal class TrimEngine(private val f: MediaFactory) {
         dec.start()
 
         val encMime = if (audio) MediaFormat.MIMETYPE_AUDIO_AAC else MediaFormat.MIMETYPE_VIDEO_AVC
+        var w = inFmt.getInteger(MediaFormat.KEY_WIDTH, 1280)
+        var h = inFmt.getInteger(MediaFormat.KEY_HEIGHT, 720)
+        if (w > 1920 || h > 1080) {
+            val s = minOf(1920f / w, 1080f / h)
+            w = ((w * s).toInt() / 2) * 2
+            h = ((h * s).toInt() / 2) * 2
+        }
         val encFmt = if (audio) {
             MediaFormat.createAudioFormat(
                 encMime,
@@ -214,17 +221,32 @@ internal class TrimEngine(private val f: MediaFactory) {
         } else {
             MediaFormat.createVideoFormat(
                 encMime,
-                inFmt.getInteger(MediaFormat.KEY_WIDTH, 1280),
-                inFmt.getInteger(MediaFormat.KEY_HEIGHT, 720)
+                w,
+                h
             ).apply {
                 setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
+                )
             }
         }
-        val enc = f.encoder(encMime)
-        enc.configure(encFmt, encode = true)
-        enc.start()
+        var enc = f.encoder(encMime)
+        runCatching { enc.configure(encFmt, encode = true); enc.start() }.getOrElse {
+            runCatching { enc.close() }
+            val enc2 = f.encoder(encMime)
+            val minFmt = if (audio) {
+                MediaFormat.createAudioFormat(encMime, 48_000, 2)
+            } else {
+                MediaFormat.createVideoFormat(encMime, 1280, 720)
+                    .apply { setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000) }
+            }
+            enc2.configure(minFmt, encode = true)
+            enc2.start()
+            enc = enc2
+        }
 
         val mux = f.muxer(outFile, "mp4")
         var muxStarted = false
