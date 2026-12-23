@@ -355,11 +355,7 @@ class MainActivity : AppCompatActivity() {
                 val trace = sw.toString()
                 main.post {
                     toast(msg)
-                    AlertDialog.Builder(this)
-                        .setTitle("Trim failed")
-                        .setMessage(trace)
-                        .setPositiveButton("Close", null)
-                        .show()
+                    showStackDialog("Trim failed", trace)
                     resetUi()
                 }
             }
@@ -460,6 +456,20 @@ class MainActivity : AppCompatActivity() {
         progress.visibility = ProgressBar.GONE
     }
 
+    /** Dialog showing a stack trace; tapping the message copies it. */
+    private fun showStackDialog(title: String, trace: String, onClose: (() -> Unit)? = null) {
+        val d = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(trace)
+            .setPositiveButton("Close") { _, _ -> onClose?.invoke() }
+            .show()
+        d.findViewById<TextView>(android.R.id.message)?.setOnClickListener {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("VidClipper", trace))
+            toast("Copied")
+        }
+    }
+
     private fun toast(msg: String) {
         main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
     }
@@ -505,14 +515,9 @@ class MainActivity : AppCompatActivity() {
             val onMain = t === mainThread
             val show = Runnable {
                 runCatching {
-                    AlertDialog.Builder(this)
-                        .setTitle("VidClipper crashed")
-                        .setMessage(trace)
-                        .setPositiveButton("Close") { _, _ ->
-                            if (onMain) Looper.getMainLooper().quit()
-                        }
-                        .setCancelable(false)
-                        .show()
+                    showStackDialog("VidClipper crashed", trace) {
+                        if (onMain) Looper.getMainLooper().quit()
+                    }
                 }
             }
             if (onMain) {
