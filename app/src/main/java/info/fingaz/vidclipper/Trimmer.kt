@@ -37,6 +37,10 @@ internal interface MuxSink : Closeable {
 
 internal interface CodecHandle : Closeable {
     fun configure(format: MediaFormat, encode: Boolean)
+    fun configureWithSurface(format: MediaFormat, surface: android.view.Surface, encode: Boolean) =
+        configure(format, encode)
+    fun createInputSurface(): android.view.Surface? = null
+    fun releaseOutputRender(index: Int, render: Boolean) = releaseOutput(index)
     fun start()
     fun dequeueInputBuffer(timeoutUs: Long): Int
     fun inputBuffer(index: Int): ByteBuffer?
@@ -50,6 +54,8 @@ internal interface CodecHandle : Closeable {
 }
 
 internal interface MediaFactory {
+    /** Real codecs use the surface pipeline for video; fakes keep the buffer path. */
+    val supportsSurface: Boolean get() = true
     fun source(ctx: Context, uri: Uri): SampleSource
     fun source(file: File): SampleSource
     fun muxer(file: File, ext: String): MuxSink
@@ -170,7 +176,11 @@ internal class TrimEngine(private val f: MediaFactory) {
         vTmp.delete()
         aTmp.delete()
         try {
-            encodeTrack(ctx, inUri, vT, startUs, endUs, vTmp, false)
+            if (f.supportsSurface) {
+                encodeVideoSurface(ctx, inUri, vT, startUs, endUs, vTmp)
+            } else {
+                encodeTrack(ctx, inUri, vT, startUs, endUs, vTmp, false)
+            }
             if (!vTmp.exists() || vTmp.length() == 0L) error("no video produced")
             var haveAudio = false
             if (aT >= 0) {
@@ -183,6 +193,134 @@ internal class TrimEngine(private val f: MediaFactory) {
         } finally {
             vTmp.delete()
             aTmp.delete()
+        }
+    }
+
+    /**
+     * Surface pipeline for video: the decoder renders frames straight into the
+     * encoder's input surface, so the encoder handles colour conversion and
+     * scaling itself (no raw-buffer copy, no format mismatch).
+     */
+    private fun encodeVideoSurface(
+        ctx: Context,
+        inUri: Uri,
+        track: Int,
+        startUs: Long,
+        endUs: Long,
+        outFile: File
+    ) {
+        val src = f.source(ctx, inUri)
+        val inFmt = src.format(track)
+        src.selectTrack(track)
+        src.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+
+        val encFmt = MediaFormat.createVideoFormat(
+            MediaFormat.MIMETYPE_VIDEO_AVC,
+            inFmt.getInteger(MediaFormat.KEY_WIDTH, 1280),
+            inFmt.getInteger(MediaFormat.KEY_HEIGHT, 720)
+        ).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, inFmt.getInteger(MediaFormat.KEY_BIT_RATE, 4_000_000))
+            setInteger(MediaFormat.KEY_FRAME_RATE, inFmt.getInteger(MediaFormat.KEY_FRAME_RATE, 30))
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        val enc = f.encoder(MediaFormat.MIMETYPE_VIDEO_AVC)
+        enc.configure(encFmt, encode = true)
+        val surface = enc.createInputSurface() ?: error("encoder has no input surface")
+        enc.start()
+
+        val dec = f.decoder(inFmt.getString(MediaFormat.KEY_MIME)!!)
+        dec.configureWithSurface(inFmt, surface, encode = false)
+        dec.start()
+
+        val mux = f.muxer(outFile, "mp4")
+        var muxStarted = false
+        var outTrack = -1
+        var decEos = false
+        var encEos = false
+        var done = false
+        val info = MediaCodec.BufferInfo()
+        val t0 = System.nanoTime()
+        var iter = 0
+        var lastPct = -1
+        val span = (endUs - startUs).coerceAtLeast(1)
+
+        try {
+            while (!done) {
+                iter++
+                if (System.nanoTime() - t0 > 30_000_000_000L) {
+                    throw IllegalStateException(
+                        "video encode stalled: decEos=$decEos encEos=$encEos outTrack=$outTrack " +
+                            "muxStarted=$muxStarted iter=$iter"
+                    )
+                }
+                if (!decEos && !encEos) {
+                    val di = dec.dequeueInputBuffer(10_000)
+                    if (di >= 0) {
+                        val db = dec.inputBuffer(di)!!
+                        val size = src.readSampleData(db, 0)
+                        if (size < 0) {
+                            dec.queueInput(di, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            decEos = true
+                        } else {
+                            val st = src.sampleTime
+                            dec.queueInput(di, 0, size, st, 0)
+                            val pct = (((st - startUs).toDouble() / span) * 100).toInt().coerceIn(0, 100)
+                            if (pct > lastPct) {
+                                lastPct = pct
+                                Trimmer.onProgress?.invoke(pct)
+                            }
+                            src.advance()
+                        }
+                    }
+                }
+                if (!encEos) {
+                    while (true) {
+                        val r = dec.dequeueOutputBuffer(info, 0)
+                        if (r == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
+                        if (r < 0) break
+                        val pts = info.presentationTimeUs
+                        val eosFrame = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        val inRange = !eosFrame && pts >= startUs && pts < endUs
+                        dec.releaseOutputRender(r, inRange)
+                        if (eosFrame || pts >= endUs) {
+                            enc.signalEndOfInputStream()
+                            encEos = true
+                            break
+                        }
+                    }
+                }
+                while (true) {
+                    val r = enc.dequeueOutputBuffer(info, if (encEos) 10_000 else 0)
+                    if (r == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        outTrack = mux.addTrack(enc.outputFormat())
+                        mux.start()
+                        muxStarted = true
+                        continue
+                    }
+                    if (r < 0) break
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                        enc.releaseOutputRender(r, false)
+                        done = true
+                        break
+                    }
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && muxStarted) {
+                        val ob = enc.outputBuffer(r)!!
+                        ob.position(info.offset)
+                        ob.limit(info.offset + info.size)
+                        mux.writeSampleData(outTrack, ob, info)
+                    }
+                    enc.releaseOutputRender(r, false)
+                }
+            }
+        } finally {
+            runCatching { dec.stop() }
+            dec.close()
+            runCatching { enc.stop() }
+            enc.close()
+            if (muxStarted) runCatching { mux.stop() }
+            mux.close()
+            runCatching { surface.release() }
+            src.close()
         }
     }
 
@@ -475,6 +613,10 @@ private class RealCodec(mime: String, encoder: Boolean) : CodecHandle {
     private val c = if (encoder) MediaCodec.createEncoderByType(mime) else MediaCodec.createDecoderByType(mime)
     override fun configure(format: MediaFormat, encode: Boolean) =
         c.configure(format, null, null, if (encode) MediaCodec.CONFIGURE_FLAG_ENCODE else 0)
+    override fun configureWithSurface(format: MediaFormat, surface: android.view.Surface, encode: Boolean) =
+        c.configure(format, surface, null, if (encode) MediaCodec.CONFIGURE_FLAG_ENCODE else 0)
+    override fun createInputSurface(): android.view.Surface = c.createInputSurface()
+    override fun releaseOutputRender(index: Int, render: Boolean) = c.releaseOutputBuffer(index, render)
     override fun start() = c.start()
     override fun dequeueInputBuffer(timeoutUs: Long): Int = c.dequeueInputBuffer(timeoutUs)
     override fun inputBuffer(index: Int): ByteBuffer? = c.getInputBuffer(index)

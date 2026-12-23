@@ -236,6 +236,7 @@ class FakeCodec(val mime: String, val isEncoder: Boolean) : CodecHandle {
 }
 
 internal class FakeFactory : MediaFactory {
+    override val supportsSurface: Boolean get() = false
     val uriTracks = mutableMapOf<String, List<FakeSource.Track>>()
     val openedSources = mutableListOf<FakeSource>()
     val muxers = mutableMapOf<String, FakeMux>()
