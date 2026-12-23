@@ -352,8 +352,14 @@ class MainActivity : AppCompatActivity() {
                 t.printStackTrace(java.io.PrintWriter(sw))
                 log("trim failed: ${t.javaClass.simpleName}: ${t.message}\n$sw")
                 val msg = "Trim failed: ${t.javaClass.simpleName}: ${t.message}"
+                val trace = sw.toString()
                 main.post {
                     toast(msg)
+                    AlertDialog.Builder(this)
+                        .setTitle("Trim failed")
+                        .setMessage(trace)
+                        .setPositiveButton("Close", null)
+                        .show()
                     resetUi()
                 }
             }
