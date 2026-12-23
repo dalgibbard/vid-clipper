@@ -361,13 +361,17 @@ internal class TrimEngine(private val f: MediaFactory) {
                 }
             }
         } finally {
+            var muxStopErr: Throwable? = null
             runCatching { dec.stop() }
             dec.close()
             runCatching { enc.stop() }
             enc.close()
-            if (muxStarted) runCatching { mux.stop() }
+            if (muxStarted) try { mux.stop() } catch (t: Throwable) { muxStopErr = t }
             mux.close()
             src.close()
+            if (muxStopErr != null) {
+                throw IllegalStateException("mux stop failed: ${muxStopErr.message}", muxStopErr)
+            }
         }
     }
 
@@ -378,6 +382,12 @@ internal class TrimEngine(private val f: MediaFactory) {
         val mux = f.muxer(outFile, ext)
         var started = false
         try {
+            if (v.trackCount() < 1) {
+                error("encoded video has no tracks (len=${videoFile.length()} bytes)")
+            }
+            if (a != null && a.trackCount() < 1) {
+                error("encoded audio has no tracks (len=${audioFile.length()} bytes)")
+            }
             val vOut = mux.addTrack(v.format(0))
             val aOut = if (a != null) mux.addTrack(a.format(0)) else -1
             mux.start()
