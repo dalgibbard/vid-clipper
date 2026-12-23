@@ -202,13 +202,9 @@ internal class TrimEngine(private val f: MediaFactory) {
         dec.start()
 
         val encMime = if (audio) MediaFormat.MIMETYPE_AUDIO_AAC else MediaFormat.MIMETYPE_VIDEO_AVC
-        var w = inFmt.getInteger(MediaFormat.KEY_WIDTH, 1280)
-        var h = inFmt.getInteger(MediaFormat.KEY_HEIGHT, 720)
-        if (w > 1920 || h > 1080) {
-            val s = minOf(1920f / w, 1080f / h)
-            w = ((w * s).toInt() / 2) * 2
-            h = ((h * s).toInt() / 2) * 2
-        }
+        // Encoder resolution must match the decoder output or the frame copy overflows.
+        val w = inFmt.getInteger(MediaFormat.KEY_WIDTH, 1280)
+        val h = inFmt.getInteger(MediaFormat.KEY_HEIGHT, 720)
         val encFmt = if (audio) {
             MediaFormat.createAudioFormat(
                 encMime,
@@ -301,9 +297,11 @@ internal class TrimEngine(private val f: MediaFactory) {
                             srcBuf.position(info.offset)
                             srcBuf.limit(info.offset + info.size)
                             val eb = enc.inputBuffer(ei)!!
-                            eb.position(0)
-                            eb.put(srcBuf)
-                            enc.queueInput(ei, 0, info.size, pts - startUs, 0)
+                            if (info.size <= eb.capacity()) {
+                                eb.position(0)
+                                eb.put(srcBuf)
+                                enc.queueInput(ei, 0, info.size, pts - startUs, 0)
+                            }
                         }
                     }
                     dec.releaseOutput(r)
