@@ -170,6 +170,10 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 log("player error: ${error.errorCodeName} ${error.message}")
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
+                    player.prepare()
+                    return
+                }
                 toast("Cannot play: ${error.errorCodeName}")
             }
         })
@@ -521,6 +525,11 @@ class MainActivity : AppCompatActivity() {
                 main.post(show)
             }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        player.pause()
     }
 
     override fun onDestroy() {
