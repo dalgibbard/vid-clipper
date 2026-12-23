@@ -5,22 +5,26 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.view.View
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.SeekBar
 import android.widget.TextView
-import com.google.android.material.slider.Slider
+import com.google.android.material.button.MaterialButtonToggleGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -37,23 +41,40 @@ class MainActivityTest {
         fail("condition not met in ${timeoutMs}ms")
     }
 
+    private fun setDuration(act: MainActivity, ms: Int) {
+        MainActivity::class.java.getDeclaredField("durationMs")
+            .apply { isAccessible = true }.setInt(act, ms)
+        val tl = act.findViewById<TimelineView>(R.id.timeline)
+        tl.state.reset(ms * 1000L)
+        tl.invalidate()
+    }
+
+    private fun timeline(act: MainActivity) = act.findViewById<TimelineView>(R.id.timeline)
+
+    private fun modeToggle(act: MainActivity) = act.findViewById<MaterialButtonToggleGroup>(R.id.modeToggle)
+
     @Test
-    fun standaloneLaunchShowsHintAndDisablesActions() {
+    fun standaloneLaunchShowsEmptyStateAndOpensPicker() {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val act = c.get()
+        assertEquals(View.VISIBLE, act.findViewById<View>(R.id.emptyState).visibility)
+        assertEquals(View.GONE, act.findViewById<View>(R.id.controls).visibility)
         assertEquals(
             act.getString(R.string.no_file),
-            act.findViewById<TextView>(R.id.fileName).text.toString()
+            act.findViewById<TextView>(R.id.noFileText).text.toString()
         )
-        assertFalse(act.findViewById<Button>(R.id.trim).isEnabled)
-        assertFalse(act.findViewById<Button>(R.id.play).isEnabled)
-        assertTrue(act.findViewById<Button>(R.id.open).isEnabled)
-        assertTrue(act.findViewById<TextView>(R.id.version).text.toString().startsWith("VidClipper "))
+        val openBig = act.findViewById<Button>(R.id.openBig)
+        assertTrue(openBig.isEnabled)
+        openBig.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val started = shadowOf(act).peekNextStartedActivityForResult()
+        assertNotNull(started)
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, started.intent.action)
         c.destroy()
     }
 
     @Test
-    fun viewIntentLoadsFileAndPreparesSliders() {
+    fun viewIntentLoadsFileAndPreparesTimeline() {
         val file = File.createTempFile("clip", ".mp4")
         val c = Robolectric.buildActivity(
             MainActivity::class.java,
@@ -63,23 +84,30 @@ class MainActivityTest {
         val name = act.findViewById<TextView>(R.id.fileName)
         waitFor { !name.text.isNullOrEmpty() }
         assertEquals(file.name, name.text.toString())
-
-        val start = act.findViewById<Slider>(R.id.startSlider)
-        val end = act.findViewById<Slider>(R.id.endSlider)
-        assertEquals(0.5f, start.valueTo, 0.001f)
-        assertEquals(0f, start.value, 0f)
-        assertEquals(0.5f, end.value, 0.001f)
+        assertEquals(View.VISIBLE, act.findViewById<View>(R.id.controls).visibility)
+        assertEquals(View.GONE, act.findViewById<View>(R.id.emptyState).visibility)
         assertTrue(act.findViewById<Button>(R.id.trim).isEnabled)
         assertTrue(act.findViewById<Button>(R.id.play).isEnabled)
 
-        // Slider changes update the range label.
-        start.value = 0.2f
-        val label = act.findViewById<TextView>(R.id.time).text.toString()
-        assertTrue(label.contains("0:00.200"))
+        // Mode toggle default + hint
+        assertEquals(R.id.btnFast, modeToggle(act).checkedButtonId)
+        val hint = act.findViewById<TextView>(R.id.modeHint).text.toString()
+        assertEquals(act.getString(R.string.mode_hint_fast), hint)
 
-        // Play/pause toggle click
+        // Slider changes update the range chip via nudges
+        setDuration(act, 2000)
+        act.findViewById<Button>(R.id.btnStartPlus).performClick()
+        assertTrue(act.findViewById<TextView>(R.id.time).text.toString().contains("selected"))
+
+        // Play/pause toggle click and About dialog
         act.findViewById<Button>(R.id.play).performClick()
         shadowOf(Looper.getMainLooper()).idle()
+        act.findViewById<Button>(R.id.about).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val dlg = ShadowDialog.getLatestDialog()
+        assertNotNull(dlg)
+        val msg = dlg.findViewById<TextView>(android.R.id.message)?.text?.toString() ?: ""
+        assertTrue(msg.contains(BuildConfig.VERSION_NAME))
 
         // Open button launches the picker without crashing
         act.findViewById<Button>(R.id.open).performClick()
@@ -131,7 +159,6 @@ class MainActivityTest {
         val act = c.get()
         val name = act.findViewById<TextView>(R.id.fileName)
         waitFor { !name.text.isNullOrEmpty() }
-        // durationMs is 0 under Robolectric's metadata shadow, so startTrim returns early
         act.findViewById<Button>(R.id.trim).performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(act.findViewById<Button>(R.id.trim).isEnabled)
@@ -148,14 +175,8 @@ class MainActivityTest {
         val act = c.get()
         val name = act.findViewById<TextView>(R.id.fileName)
         waitFor { !name.text.isNullOrEmpty() }
-        val durationField = MainActivity::class.java.getDeclaredField("durationMs")
-        durationField.isAccessible = true
-        durationField.setInt(act, 2000)
-        // Slider upper bound is 0.5s here, so an end == start is under the 100ms minimum
-        val start = act.findViewById<Slider>(R.id.startSlider)
-        val end = act.findViewById<Slider>(R.id.endSlider)
-        start.value = 0.2f
-        end.value = 0.2f
+        setDuration(act, 2000)
+        timeline(act).setRange(200_000L, 250_000L)
         act.findViewById<Button>(R.id.trim).performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(act.findViewById<Button>(R.id.trim).isEnabled)
@@ -172,19 +193,17 @@ class MainActivityTest {
         val act = c.get()
         val name = act.findViewById<TextView>(R.id.fileName)
         waitFor { !name.text.isNullOrEmpty() }
-        val durationField = MainActivity::class.java.getDeclaredField("durationMs")
-        durationField.isAccessible = true
-        durationField.setInt(act, 2000)
+        setDuration(act, 2000)
 
-        val fast = act.findViewById<CheckBox>(R.id.fast)
+        val toggle = modeToggle(act)
         val trim = act.findViewById<Button>(R.id.trim)
         act.trimmer = { _, _, _, _, _, _, _ -> throw IllegalStateException("boom") }
 
-        fast.isChecked = true
+        toggle.check(R.id.btnFast)
         trim.performClick()
         waitFor { trim.isEnabled }
 
-        fast.isChecked = false
+        toggle.check(R.id.btnExact)
         trim.performClick()
         waitFor { trim.isEnabled }
 
@@ -205,9 +224,7 @@ class MainActivityTest {
         waitFor { !name.text.isNullOrEmpty() }
         assertEquals("holiday.mp4", name.text.toString())
 
-        val durationField = MainActivity::class.java.getDeclaredField("durationMs")
-        durationField.isAccessible = true
-        durationField.setInt(act, 2000)
+        setDuration(act, 2000)
 
         val calls = mutableListOf<String>()
         act.trimmer = { _, _, out, s, e, ext, fast ->
@@ -215,11 +232,8 @@ class MainActivityTest {
             out.writeBytes("out:${s}-${e}-${ext}-${fast}".toByteArray())
         }
 
-        val start = act.findViewById<Slider>(R.id.startSlider)
-        val end = act.findViewById<Slider>(R.id.endSlider)
-        start.value = 0f
-        end.value = 0.3f
-        act.findViewById<CheckBox>(R.id.fast).isChecked = true
+        timeline(act).setRange(0L, 300_000L)
+        modeToggle(act).check(R.id.btnFast)
 
         val trim = act.findViewById<Button>(R.id.trim)
         trim.performClick()
@@ -243,7 +257,7 @@ class MainActivityTest {
         val provider = FakeDocsProvider(dir, treeUri)
         provider.children += "clip_1.mp4" // forces the _2 name
         provider.attachInfo(
-            org.robolectric.RuntimeEnvironment.getApplication(),
+            RuntimeEnvironment.getApplication(),
             android.content.pm.ProviderInfo().apply { authority = "test.docs" }
         )
         ShadowContentResolver.registerProviderInternal("test.docs", provider)
@@ -257,9 +271,7 @@ class MainActivityTest {
         waitFor { !name.text.isNullOrEmpty() }
         assertEquals("clip.mp4", name.text.toString())
 
-        val durationField = MainActivity::class.java.getDeclaredField("durationMs")
-        durationField.isAccessible = true
-        durationField.setInt(act, 2000)
+        setDuration(act, 2000)
         act.trimmer = { _, _, out, _, _, _, _ -> out.writeBytes("trimmed".toByteArray()) }
 
         val trim = act.findViewById<Button>(R.id.trim)
@@ -281,9 +293,7 @@ class MainActivityTest {
             Intent(Intent.ACTION_VIEW, docUri)
         ).setup()
         val act = c.get()
-        val durationField = MainActivity::class.java.getDeclaredField("durationMs")
-        durationField.isAccessible = true
-        durationField.setInt(act, 2000)
+        setDuration(act, 2000)
         act.trimmer = { _, _, out, _, _, _, _ -> out.writeBytes("x".toByteArray()) }
 
         act.findViewById<Button>(R.id.trim).performClick()
@@ -295,49 +305,65 @@ class MainActivityTest {
     }
 
     @Test
-    fun sliderAcceptsNonMultipleRangeWithStepZero() {
+    fun nudgeButtonsAdjustRangeAndChip() {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val act = c.get()
-        val end = act.findViewById<Slider>(R.id.endSlider)
-        end.valueTo = 8.014f
-        end.value = 8.014f
-        // force the draw path that validates step size (crashed with stepSize 0.05)
-        end.measure(0, 0)
-        end.layout(0, 0, 100, 100)
-        end.draw(android.graphics.Canvas())
+        setDuration(act, 10_000)
+        val tl = timeline(act)
+        tl.setRange(4_000_000L, 6_000_000L)
+
+        act.findViewById<Button>(R.id.btnStartPlus).performClick()
+        assertEquals(4_100_000L, tl.state.startUs)
+        assertEquals("1.9 s selected", act.findViewById<TextView>(R.id.time).text.toString())
+
+        act.findViewById<Button>(R.id.btnEndMinus).performClick()
+        assertEquals(5_900_000L, tl.state.endUs)
+        assertEquals("1.8 s selected", act.findViewById<TextView>(R.id.time).text.toString())
+
+        act.findViewById<Button>(R.id.btnEndPlus).performClick()
+        assertEquals(6_000_000L, tl.state.endUs)
+
+        act.findViewById<Button>(R.id.btnStartMinus).performClick()
+        assertEquals(4_000_000L, tl.state.startUs)
+
         c.destroy()
         shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
-    fun zoomWindowMath() {
-        assertEquals(0L, Clips.zoomWindow(10000, 0, 5000)[0])
-        assertEquals(10000L, Clips.zoomWindow(10000, 0, 5000)[1])
-        val w = Clips.zoomWindow(10000, 90, 5000)
-        assertEquals(4500L, w[0]); assertEquals(5500L, w[1])
-        val e = Clips.zoomWindow(10000, 90, 500)
-        assertEquals(0L, e[0]); assertEquals(1000L, e[1])
-        val r = Clips.zoomWindow(10000, 90, 9500)
-        assertEquals(9000L, r[0]); assertEquals(10000L, r[1])
+    fun modeToggleUpdatesHint() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val toggle = modeToggle(act)
+        val hint = act.findViewById<TextView>(R.id.modeHint)
+        assertEquals(act.getString(R.string.mode_hint_fast), hint.text.toString())
+        toggle.check(R.id.btnExact)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(act.getString(R.string.mode_hint_exact), hint.text.toString())
+        toggle.check(R.id.btnFast)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(act.getString(R.string.mode_hint_fast), hint.text.toString())
+        c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
-    fun zoomSliderNarrowsTrimRange() {
+    fun purgeSessionDataOnStart() {
+        val app = RuntimeEnvironment.getApplication()
+        val cacheOut = File(app.cacheDir, "out.mp4").apply { writeBytes("x".toByteArray()) }
+        val legacyVid = File(app.cacheDir, "vid_track.mp4").apply { writeBytes("x".toByteArray()) }
+        val legacyAud = File(app.cacheDir, "aud_track.mp4").apply { writeBytes("x".toByteArray()) }
+        val logFile = File(app.filesDir, "vidclipper.log").apply { writeText("old") }
+        val crash = File(app.filesDir, "last-crash.txt").apply { writeText("old") }
+
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val act = c.get()
-        MainActivity::class.java.getDeclaredField("durationMs").apply { isAccessible = true }.setInt(act, 10000)
-        val end = act.findViewById<Slider>(R.id.endSlider)
-        val zoom = act.findViewById<Slider>(R.id.zoomSlider)
-        val start = act.findViewById<Slider>(R.id.startSlider)
-        start.value = 4f
-        end.value = 6f
-        zoom.value = 50f
-        shadowOf(Looper.getMainLooper()).idle()
-        // anchored at start (4s): window [1.5,6.5] contains the selection, handles stay
-        assertEquals(6.5f, start.valueTo)
-        assertEquals(4f, start.value)
-        assertEquals(6f, end.value)
+        assertFalse(cacheOut.exists())
+        assertFalse(legacyVid.exists())
+        assertFalse(legacyAud.exists())
+        assertFalse(logFile.exists() && logFile.readText().startsWith("old"))
+        assertFalse(crash.exists())
         c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -352,6 +378,7 @@ class MainActivityTest {
         l.onStartTrackingTouch(bar)
         l.onStopTrackingTouch(bar)
         c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -393,6 +420,7 @@ class MainActivityTest {
             .apply { isAccessible = true }.get(act) as Runnable
         stop.run()
         c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test

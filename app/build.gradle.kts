@@ -12,8 +12,8 @@ android {
         applicationId = "info.fingaz.vidclipper"
         minSdk = 24
         targetSdk = 34
-        versionCode = 34
-        versionName = "0.3.0"
+        versionCode = 35
+        versionName = "0.4.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

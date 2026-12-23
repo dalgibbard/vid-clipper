@@ -8,4 +8,17 @@
     <string name="pause">Pause</string>
     <string name="fast">Fast cut (snap start to keyframe). Untick for frame-accurate cut on any frame.</string>
     <string name="range">%1$s → %2$s  (%3$s)</string>
+    <string name="selection">%1$s selected</string>
+    <string name="mode_fast">Fast</string>
+    <string name="mode_exact">Exact</string>
+    <string name="mode_hint_fast">Fast: snaps the start to the nearest keyframe (instant).</string>
+    <string name="mode_hint_exact">Exact: re-encodes, cuts on any frame (slower).</string>
+    <string name="start_label">Start</string>
+    <string name="end_label">End</string>
+    <string name="nudge_minus">− 0.1 s</string>
+    <string name="nudge_plus">+ 0.1 s</string>
+    <string name="about">About</string>
+    <string name="saved">Saved %1$s</string>
+    <string name="share">Share</string>
+    <string name="open_action">Open</string>
 </resources>

@@ -108,6 +108,13 @@ class ClipsTest {
     }
 
     @Test
+    fun selectedLabelFormatsSeconds() {
+        assertEquals("0.0 s", Clips.selectedLabel(0))
+        assertEquals("2.4 s", Clips.selectedLabel(2_400))
+        assertEquals("0.0 s", Clips.selectedLabel(-500))
+    }
+
+    @Test
     fun parentTreeIdNestedPath() {
         assertEquals("primary:Movies", Clips.parentTreeId("primary:Movies/clip.mp4"))
         assertEquals("primary:Movies/2024", Clips.parentTreeId("primary:Movies/2024/clip.mp4"))

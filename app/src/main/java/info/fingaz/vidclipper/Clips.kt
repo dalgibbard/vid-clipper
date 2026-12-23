@@ -37,6 +37,10 @@ object Clips {
     fun fmt(ms: Long): String =
         String.format(Locale.US, "%d:%06.3f", ms / 1000, (ms % 1000) / 1000.0)
 
+    /** "2.4 s" style label for the selection chip. */
+    fun selectedLabel(ms: Long): String =
+        String.format(Locale.US, "%.1f s", ms.coerceAtLeast(0) / 1000.0)
+
     /** New end value after the start handle moved to [start]. */
     fun clampStart(start: Float, end: Float): Float = if (start > end) start else end
 

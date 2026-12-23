@@ -2,6 +2,8 @@ package info.fingaz.vidclipper
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -9,8 +11,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
@@ -18,12 +21,14 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import com.google.android.material.slider.Slider
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.snackbar.Snackbar
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -31,31 +36,35 @@ import java.util.concurrent.Executors
 
 /**
  * Minimal video trimmer. Receives a video via ACTION_VIEW / ACTION_SEND from any
- * file manager (or the in-app picker), lets the user pick a range with live
- * preview, and writes the cut back next to the original as <name>_1.<ext>
- * (incrementing on collision).
+ * file manager (or the in-app picker), lets the user pick a range on a filmstrip
+ * timeline with live looping preview, and writes the cut back next to the
+ * original as <name>_1.<ext> (incrementing on collision). Keeps no data between
+ * sessions: session logs, crash notes and temp clips are purged on start/exit.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var player: ExoPlayer
+    private lateinit var timeline: TimelineView
     private lateinit var fileNameView: TextView
-    private lateinit var startSlider: Slider
-    private lateinit var endSlider: Slider
-    private lateinit var zoomSlider: Slider
     private lateinit var timeView: TextView
-    private lateinit var fastCheck: CheckBox
+    private lateinit var controls: View
+    private lateinit var emptyState: View
     private lateinit var trimButton: Button
     private lateinit var playButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var playbackBar: SeekBar
+    private lateinit var modeToggle: MaterialButtonToggleGroup
+    private lateinit var modeHint: TextView
 
     private var durationMs = 0
     private var busy = false
     private var pendingOut: File? = null
     private var pendingName: String? = null
-    private var zoomAnchorIsStart = true
+    private var lastSavedUri: Uri? = null
+    private var currentUri: Uri? = null
     private var lastPreviewSeek = 0L
+    private var thumbRun: Runnable? = null
 
     @Volatile
     private var alive = true
@@ -75,11 +84,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val io = Executors.newSingleThreadExecutor()
+    private val thumbIo = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
     private val playbackPoll = object : Runnable {
         override fun run() {
-            playbackBar.progress = player.currentPosition.toInt()
+            val pos = player.currentPosition
+            playbackBar.progress = pos.toInt()
+            timeline.setPlayhead(pos * 1000L)
             main.postDelayed(this, 200)
         }
     }
@@ -87,17 +99,22 @@ class MainActivity : AppCompatActivity() {
     private val createDoc =
         registerForActivityResult(ActivityResultContracts.CreateDocument("video/*")) { uri ->
             val f = pendingOut
+            val name = pendingName
+            pendingOut = null
+            pendingName = null
             if (uri != null && f != null) {
                 try {
                     contentResolver.openOutputStream(uri)?.use { f.inputStream().copyTo(it) }
-                    toast("Saved ${pendingName ?: uri.lastPathSegment}")
+                    onSaved(name ?: uri.lastPathSegment ?: "clip", uri, f)
                 } catch (t: Throwable) {
+                    f.delete()
                     toast("Save failed: ${t.message}")
+                    resetUi()
                 }
+            } else {
+                f?.delete()
+                resetUi()
             }
-            pendingOut = null
-            pendingName = null
-            resetUi()
         }
 
     private val openDoc =
@@ -105,44 +122,56 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) load(uri)
         }
 
+    /** Loops the selected range while playing. */
     private val stopAtEnd = object : Runnable {
         override fun run() {
             if (!player.isPlaying) return
-            if (player.currentPosition >= endMs()) {
-                player.pause()
-                player.seekTo(endMs())
-            } else {
-                main.postDelayed(this, 100)
+            val s = startMs()
+            val e = endMs()
+            if (e > s && player.currentPosition >= e) {
+                player.seekTo(s)
             }
+            main.postDelayed(this, 100)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        purgeSessionData()
         installCrashTrap()
         installWatchdog()
         setContentView(R.layout.activity_main)
         playerView = findViewById(R.id.video)
+        timeline = findViewById(R.id.timeline)
         fileNameView = findViewById(R.id.fileName)
-        startSlider = findViewById(R.id.startSlider)
-        endSlider = findViewById(R.id.endSlider)
-        zoomSlider = findViewById(R.id.zoomSlider)
         timeView = findViewById(R.id.time)
-        fastCheck = findViewById(R.id.fast)
+        controls = findViewById(R.id.controls)
+        emptyState = findViewById(R.id.emptyState)
         trimButton = findViewById(R.id.trim)
         playButton = findViewById(R.id.play)
         progress = findViewById(R.id.progress)
         playbackBar = findViewById(R.id.playbackBar)
+        modeToggle = findViewById(R.id.modeToggle)
+        modeHint = findViewById(R.id.modeHint)
+
         playbackBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) player.seekTo(progress.toLong())
+                if (fromUser) {
+                    player.seekTo(progress.toLong())
+                    timeline.setPlayhead(progress * 1000L)
+                }
             }
 
             override fun onStartTrackingTouch(sb: SeekBar) {}
             override fun onStopTrackingTouch(sb: SeekBar) {}
         })
-        findViewById<TextView>(R.id.version).text =
-            "VidClipper ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
+        timeline.onRangeChanged = { s, e, draggingStart ->
+            updateChip()
+            previewSeek((if (draggingStart) s else e) / 1000)
+        }
+        timeline.onScrub = { us -> previewSeek(us / 1000) }
+        timeline.onWindowChanged = { ws, we -> requestThumbs(ws, we) }
 
         player = ExoPlayer.Builder(this).build()
         playerView.player = player
@@ -156,6 +185,7 @@ class MainActivity : AppCompatActivity() {
                     main.post(playbackPoll)
                 } else {
                     main.removeCallbacks(playbackPoll)
+                    main.removeCallbacks(stopAtEnd)
                 }
             }
 
@@ -169,49 +199,25 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        startSlider.addOnChangeListener { _, value, fromUser ->
-            if (fromUser) {
-                zoomAnchorIsStart = true
-                val newEnd = Clips.clampStart(value, endSlider.value)
-                if (newEnd != endSlider.value) endSlider.value = newEnd
-                previewSeek(Clips.sec(value))
-            }
-            updateTime()
+        modeToggle.addOnButtonCheckedListener { _, _, checked ->
+            if (checked) updateModeHint()
         }
-        endSlider.addOnChangeListener { _, value, fromUser ->
-            if (fromUser) {
-                zoomAnchorIsStart = false
-                val newStart = Clips.clampEnd(value, startSlider.value)
-                if (newStart != startSlider.value) startSlider.value = newStart
-                previewSeek(Clips.sec(value))
-            }
-            updateTime()
-        }
-
-        zoomSlider.addOnChangeListener { _, _, _ -> applyZoom() }
-
-        val endSeek = object : Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(slider: Slider) {}
-            override fun onStopTrackingTouch(slider: Slider) { player.seekTo(Clips.sec(slider.value)) }
-        }
-        startSlider.addOnSliderTouchListener(endSeek)
-        endSlider.addOnSliderTouchListener(endSeek)
+        updateModeHint()
 
         findViewById<Button>(R.id.open).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
+        findViewById<Button>(R.id.openBig).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
         playButton.setOnClickListener { togglePlay() }
         trimButton.setOnClickListener { startTrim() }
+        findViewById<Button>(R.id.about).setOnClickListener { showAbout() }
+        findViewById<Button>(R.id.btnStartMinus).setOnClickListener { nudge(start = true, deltaUs = -NUDGE_US) }
+        findViewById<Button>(R.id.btnStartPlus).setOnClickListener { nudge(start = true, deltaUs = NUDGE_US) }
+        findViewById<Button>(R.id.btnEndMinus).setOnClickListener { nudge(start = false, deltaUs = -NUDGE_US) }
+        findViewById<Button>(R.id.btnEndPlus).setOnClickListener { nudge(start = false, deltaUs = NUDGE_US) }
 
         val uri = intentUri(intent)
         log("onCreate uri=$uri")
         if (uri == null) {
-            fileNameView.text = getString(R.string.no_file)
-            trimButton.isEnabled = false
-            playButton.isEnabled = false
-            playerView.useController = false
-            startSlider.isEnabled = false
-            endSlider.isEnabled = false
-            zoomSlider.isEnabled = false
-            playbackBar.isEnabled = false
+            showEmptyState()
         } else {
             load(uri)
         }
@@ -229,8 +235,38 @@ class MainActivity : AppCompatActivity() {
         ?: (if (intent.action == Intent.ACTION_SEND)
             androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null)
 
-    private fun startMs(): Long = Clips.sec(startSlider.value)
-    private fun endMs(): Long = Clips.sec(endSlider.value)
+    private fun startMs(): Long = timeline.state.startUs / 1000
+    private fun endMs(): Long = timeline.state.endUs / 1000
+
+    private fun isFast(): Boolean = modeToggle.checkedButtonId == R.id.btnFast
+
+    private fun updateModeHint() {
+        modeHint.setText(if (isFast()) R.string.mode_hint_fast else R.string.mode_hint_exact)
+    }
+
+    private fun showEmptyState() {
+        controls.visibility = View.GONE
+        emptyState.visibility = View.VISIBLE
+        playerView.useController = false
+    }
+
+    private fun showControls() {
+        controls.visibility = View.VISIBLE
+        emptyState.visibility = View.GONE
+    }
+
+    /** Clears anything left from earlier runs: temp clips and logs. App keeps no data. */
+    private fun purgeSessionData() {
+        runCatching {
+            cacheDir?.listFiles()?.forEach { f ->
+                if (f.isFile && (f.name.startsWith("out.") || f.name.startsWith("vid_") || f.name.startsWith("aud_"))) {
+                    f.delete()
+                }
+            }
+            File(filesDir, "vidclipper.log").delete()
+            File(filesDir, "last-crash.txt").delete()
+        }
+    }
 
     private fun load(uri: Uri) {
         log("load $uri")
@@ -240,26 +276,43 @@ class MainActivity : AppCompatActivity() {
             log("loaded name=$name dur=$dur")
             main.post {
                 durationMs = dur
+                currentUri = uri
                 fileNameView.text = name
+                showControls()
                 trimButton.isEnabled = true
                 playButton.isEnabled = true
-                val durSec = Clips.durationSec(dur)
-                zoomSlider.value = 0f
-                startSlider.isEnabled = true
-                endSlider.isEnabled = true
-                zoomSlider.isEnabled = true
                 playbackBar.isEnabled = true
                 playbackBar.max = dur
-                startSlider.valueTo = durSec
-                endSlider.valueTo = durSec
-                startSlider.value = 0f
-                endSlider.value = durSec
-                updateTime()
+                timeline.state.reset(dur * 1000L)
+                timeline.thumbs = emptyList()
+                timeline.setPlayhead(0)
+                timeline.invalidate()
+                updateChip()
+                requestThumbs(0, dur * 1000L, delayMs = 50)
                 player.setMediaItem(MediaItem.fromUri(uri))
                 player.prepare()
                 player.seekTo(0)
             }
         }
+    }
+
+    private fun requestThumbs(windowStartUs: Long, windowEndUs: Long, delayMs: Long = 250) {
+        thumbRun?.let { main.removeCallbacks(it) }
+        val uri = currentUri ?: return
+        val appCtx = applicationContext
+        val r = Runnable {
+            thumbIo.execute {
+                val bmps = Thumbs.load(appCtx, uri, windowStartUs, windowEndUs, 10, 160, 90)
+                main.post {
+                    if (bmps.isNotEmpty()) {
+                        timeline.thumbs = bmps
+                        timeline.invalidate()
+                    }
+                }
+            }
+        }
+        thumbRun = r
+        main.postDelayed(r, delayMs)
     }
 
     private fun togglePlay() {
@@ -295,10 +348,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateTime() {
-        val s = startMs()
-        val e = endMs()
-        timeView.text = getString(R.string.range, Clips.fmt(s), Clips.fmt(e), Clips.fmt(e - s))
+    private fun updateChip() {
+        val ms = (timeline.state.endUs - timeline.state.startUs) / 1000
+        timeView.text = getString(R.string.selection, Clips.selectedLabel(ms))
     }
 
     /** Throttled preview seek so a fast drag doesn't cancel/restart ExoPlayer seeks. */
@@ -309,25 +361,20 @@ class MainActivity : AppCompatActivity() {
         player.seekTo(posMs)
     }
 
-    /** Narrows/widens the trim-slider window around the current selection. */
-    private fun applyZoom() {
-        if (durationMs <= 0) return
-        val sMs = startMs()
-        val eMs = endMs()
-        val center = if (zoomAnchorIsStart) sMs else eMs
-        val win = Clips.zoomWindow(durationMs.toLong(), zoomSlider.value.toInt(), center)
-        // Never shrink below the current selection so zooming never moves the handles.
-        val ws = minOf(win[0], sMs)
-        val we = maxOf(win[1], eMs)
-        val sSec = ws / 1000f
-        val eSec = we / 1000f
-        startSlider.valueTo = eSec
-        startSlider.valueFrom = sSec
-        startSlider.value = sMs / 1000f
-        endSlider.valueTo = eSec
-        endSlider.valueFrom = sSec
-        endSlider.value = eMs / 1000f
-        updateTime()
+    private fun nudge(start: Boolean, deltaUs: Long) {
+        val st = timeline.state
+        if (start) st.dragStartTo(st.startUs + deltaUs) else st.dragEndTo(st.endUs + deltaUs)
+        timeline.invalidate()
+        updateChip()
+        previewSeek((if (start) st.startUs else st.endUs) / 1000)
+    }
+
+    private fun showAbout() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.app_name)
+            .setMessage("VidClipper ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n\nMinimal video trimmer. Cuts are saved beside the original and nothing is kept between sessions.")
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun startTrim() {
@@ -346,17 +393,20 @@ class MainActivity : AppCompatActivity() {
         progress.max = 100
         progress.progress = 0
         Trimmer.onProgress = { p -> main.post { if (busy) progress.progress = p } }
-        val fast = fastCheck.isChecked
+        val fast = isFast()
         log("trim start=$s end=$e fast=$fast")
         io.execute {
             try {
                 doTrim(uri, s, e, fast)
             } catch (t: Throwable) {
-                val sw = java.io.StringWriter()
-                t.printStackTrace(java.io.PrintWriter(sw))
+                val sw = StringWriter()
+                t.printStackTrace(PrintWriter(sw))
                 log("trim failed: ${t.javaClass.simpleName}: ${t.message}\n$sw")
                 val msg = "Trim failed: ${t.javaClass.simpleName}: ${t.message}"
                 val trace = sw.toString()
+                runCatching { pendingOut?.delete() }
+                pendingOut = null
+                pendingName = null
                 main.post {
                     toast(msg)
                     showStackDialog("Trim failed", trace)
@@ -375,7 +425,6 @@ class MainActivity : AppCompatActivity() {
         outCache.delete()
         trimmer(this, uri, outCache, startMs * 1000, endMs * 1000, outExt, fast)
         log("doTrim: trimmer done out=${outCache.length()}b scheme=${uri.scheme}")
-        main.post { toast("Saving…") }
 
         when (uri.scheme) {
             "file" -> {
@@ -384,10 +433,7 @@ class MainActivity : AppCompatActivity() {
                 val f = File(dir, Clips.outputName(base, ext, n))
                 outCache.copyTo(f, overwrite = true)
                 log("saved ${f.name}")
-                main.post {
-                    toast("Saved ${f.name}")
-                    resetUi()
-                }
+                onSaved(f.name, Uri.fromFile(f), outCache)
             }
             else -> {
                 // Try to write next to the original; fall back to the system
@@ -403,10 +449,7 @@ class MainActivity : AppCompatActivity() {
                             contentResolver.openOutputStream(outUri)?.use { outCache.inputStream().copyTo(it) }
                                 ?: error("cannot write $outUri")
                             log("saved $name")
-                            main.post {
-                                toast("Saved $name")
-                                resetUi()
-                            }
+                            onSaved(name, outUri, outCache)
                             return
                         }
                     } catch (t: Throwable) {
@@ -419,6 +462,69 @@ class MainActivity : AppCompatActivity() {
                 main.post { createDoc.launch(Clips.outputName(base, ext, 1)) }
             }
         }
+    }
+
+    private fun onSaved(name: String, uri: Uri?, tmp: File?) {
+        runCatching { tmp?.delete() }
+        lastSavedUri = uri
+        main.post {
+            resetUi()
+            showSavedSnackbar(name, uri)
+        }
+    }
+
+    private fun showSavedSnackbar(name: String, uri: Uri?) {
+        val bar = Snackbar.make(findViewById(R.id.root), getString(R.string.saved, name), Snackbar.LENGTH_LONG)
+        if (uri != null) {
+            bar.setAction(R.string.open_action) { openSaved(uri) }
+            val group = bar.view as? ViewGroup
+            if (group != null) {
+                val share = TextView(this).apply {
+                    text = getString(R.string.share)
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    val pad = (16 * resources.displayMetrics.density).toInt()
+                    setPadding(pad, pad, pad, pad)
+                    setOnClickListener {
+                        shareSaved(uri)
+                        bar.dismiss()
+                    }
+                }
+                group.addView(share)
+            }
+        }
+        bar.show()
+    }
+
+    private fun shareableUri(uri: Uri): Uri =
+        if (uri.scheme == "file") {
+            FileProvider.getUriForFile(this, "$packageName.files", File(uri.path!!))
+        } else uri
+
+    private fun openSaved(uri: Uri) {
+        runCatching {
+            val u = shareableUri(uri)
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(u, "video/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        }.onFailure { toast("No app to open") }
+    }
+
+    private fun shareSaved(uri: Uri) {
+        runCatching {
+            val u = shareableUri(uri)
+            startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND)
+                        .setType("video/*")
+                        .putExtra(Intent.EXTRA_STREAM, u)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                    getString(R.string.share)
+                )
+            )
+        }.onFailure { toast("Share failed") }
     }
 
     /** Folder document URI for the original's parent, via its document tree. */
@@ -550,6 +656,15 @@ class MainActivity : AppCompatActivity() {
         alive = false
         main.removeCallbacks(hb)
         main.removeCallbacks(stopAtEnd)
+        main.removeCallbacks(playbackPoll)
+        thumbRun?.let { main.removeCallbacks(it) }
+        runCatching { pendingOut?.delete() }
+        io.shutdownNow()
+        thumbIo.shutdownNow()
         player.release()
+    }
+
+    private companion object {
+        const val NUDGE_US = 100_000L
     }
 }

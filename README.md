@@ -3,11 +3,16 @@
 A minimal Android video trimmer. No library, no editor, no upload - just a cut.
 
 - In any file manager, tap a video -> "Open with" -> VidClipper.
-- Drag the start/end sliders to pick a range.
-- "Trim and save" writes the cut back into the same folder as
-  `originalfile_1.ext` (increments to `_2`, `_3`, ... on collision).
-- Default mode re-encodes (frame-accurate). "Fast cut" does a stream copy:
-  instant and lossless, but the cut lands on the nearest keyframe.
+- Drag the handles on the filmstrip timeline to pick a range; pinch to zoom,
+  drag the strip to scrub (or pan when zoomed), long-press a handle to jump
+  into a zoomed window around it. +/- 0.1 s buttons nudge precisely.
+- Preview loops the selection. "Trim and save" writes the cut back into the
+  same folder as `originalfile_1.ext` (increments to `_2`, `_3`, ... on
+  collision) and offers Open / Share.
+- "Fast" mode transmuxes (instant, lossless, snaps start to the nearest
+  keyframe). "Exact" re-encodes for frame-accurate cuts.
+- Keeps no data between sessions: temp clips, logs and crash notes are
+  purged on start and exit.
 
 Works with `file://` and `content://` URIs (MediaStore or SAF providers),
 Android 7+. No permissions required.
@@ -23,14 +28,15 @@ CI builds the same APK on every push (Actions artifact `vidclipper-debug`).
 
     ./gradlew testDebugUnitTest jacocoTestReport
 
-JUnit + Robolectric tests cover the naming/range helpers (`Clips`), the trim
-engine logic (`TrimEngine` via fake extractor/codec/muxer doubles) and the
-activity flow (intents, sliders, trim, save-beside-original for file:// and
-content:// URIs, save-picker fallback, watchdog). HTML report at
+JUnit + Robolectric tests cover the naming/selection helpers (`Clips`), the
+timeline maths and view gestures (`TimelineState`, `TimelineView`), thumbnails
+(`Thumbs`) and the activity flow (intents, nudges, mode toggle, trim, save
+beside the original for file:// and content:// URIs, save-picker fallback,
+session cleanup, watchdog). HTML report at
 `app/build/reports/jacoco/jacocoTestReport/html/index.html`.
 
 The trim itself runs on Media3 Transformer (`TransformerClipExporter`): the
-"Fast cut" path uses Transformer's trim optimisation (transmux, keyframe
-aligned), and unticked re-encodes for frame-accurate cuts. That adapter needs
-real codecs, so it is excluded from the unit-coverage measure and exercised
-on-device. Current line coverage: 80%.
+"Fast" path uses Transformer's trim optimisation (transmux, keyframe aligned),
+"Exact" re-encodes for frame-accurate cuts. That adapter needs real codecs, so
+it is excluded from the unit-coverage measure and exercised on-device. Current
+line coverage: 82%.
