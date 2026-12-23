@@ -255,11 +255,20 @@ internal class TrimEngine(private val f: MediaFactory) {
         var outTrack = -1
         var decEos = false
         var encEos = false
+        var eosQueued = false
         var done = false
         val info = MediaCodec.BufferInfo()
 
         try {
             while (!done) {
+                // Buffer-mode encoders need an EOS-flagged input buffer, not signalEndOfInputStream().
+                if (encEos && !eosQueued) {
+                    val qi = enc.dequeueInputBuffer(0)
+                    if (qi >= 0) {
+                        enc.queueInput(qi, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        eosQueued = true
+                    }
+                }
                 // feed the decoder
                 if (!decEos && !encEos) {
                     val di = dec.dequeueInputBuffer(10_000)
@@ -269,10 +278,7 @@ internal class TrimEngine(private val f: MediaFactory) {
                         if (size < 0) {
                             dec.queueInput(di, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             decEos = true
-                            if (!encEos) {
-                                enc.signalEndOfInputStream()
-                                encEos = true
-                            }
+                            if (!encEos) encEos = true
                         } else {
                             dec.queueInput(di, 0, size, src.sampleTime, 0)
                             src.advance()
@@ -287,7 +293,6 @@ internal class TrimEngine(private val f: MediaFactory) {
                     val pts = info.presentationTimeUs
                     val eosFrame = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     if (!eosFrame && pts >= endUs && !encEos) {
-                        enc.signalEndOfInputStream()
                         encEos = true
                     }
                     if (!eosFrame && !encEos && pts >= startUs && pts < endUs) {
@@ -306,16 +311,13 @@ internal class TrimEngine(private val f: MediaFactory) {
                     }
                     dec.releaseOutput(r)
                     if (eosFrame) {
-                        if (!encEos) {
-                            enc.signalEndOfInputStream()
-                            encEos = true
-                        }
+                        if (!encEos) encEos = true
                         break
                     }
                 }
                 // encoder -> muxer
                 while (true) {
-                    val r = enc.dequeueOutputBuffer(info, if (encEos) 10_000 else 0)
+                    val r = enc.dequeueOutputBuffer(info, if (eosQueued) 10_000 else 0)
                     if (r == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         outTrack = mux.addTrack(enc.outputFormat())
                         mux.start()
