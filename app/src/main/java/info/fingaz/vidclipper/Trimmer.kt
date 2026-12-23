@@ -69,6 +69,10 @@ internal interface MediaFactory {
  */
 object Trimmer {
 
+    /** Optional progress callback (0..100) for long transcodes. */
+    @Volatile
+    var onProgress: ((Int) -> Unit)? = null
+
     fun muxType(ext: String): Int = when (ext) {
         "webm" -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
         else -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
@@ -258,9 +262,20 @@ internal class TrimEngine(private val f: MediaFactory) {
         var eosQueued = false
         var done = false
         val info = MediaCodec.BufferInfo()
+        val t0 = System.nanoTime()
+        var iter = 0
+        var lastPct = -1
+        val span = (endUs - startUs).coerceAtLeast(1)
 
         try {
             while (!done) {
+                iter++
+                if (System.nanoTime() - t0 > 30_000_000_000L) {
+                    throw IllegalStateException(
+                        "encode stalled: decEos=$decEos encEos=$encEos eosQueued=$eosQueued " +
+                            "outTrack=$outTrack muxStarted=$muxStarted iter=$iter"
+                    )
+                }
                 // Buffer-mode encoders need an EOS-flagged input buffer, not signalEndOfInputStream().
                 if (encEos && !eosQueued) {
                     val qi = enc.dequeueInputBuffer(0)
@@ -280,7 +295,13 @@ internal class TrimEngine(private val f: MediaFactory) {
                             decEos = true
                             if (!encEos) encEos = true
                         } else {
-                            dec.queueInput(di, 0, size, src.sampleTime, 0)
+                            val st = src.sampleTime
+                            dec.queueInput(di, 0, size, st, 0)
+                            val pct = (((st - startUs).toDouble() / span) * 100).toInt().coerceIn(0, 100)
+                            if (pct > lastPct) {
+                                lastPct = pct
+                                Trimmer.onProgress?.invoke(pct)
+                            }
                             src.advance()
                         }
                     }

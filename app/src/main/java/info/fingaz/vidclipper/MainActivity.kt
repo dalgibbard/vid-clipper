@@ -342,6 +342,10 @@ class MainActivity : AppCompatActivity() {
         busy = true
         trimButton.isEnabled = false
         progress.visibility = ProgressBar.VISIBLE
+        progress.isIndeterminate = false
+        progress.max = 100
+        progress.progress = 0
+        Trimmer.onProgress = { p -> main.post { if (busy) progress.progress = p } }
         val fast = fastCheck.isChecked
         log("trim start=$s end=$e fast=$fast")
         io.execute {
@@ -454,6 +458,9 @@ class MainActivity : AppCompatActivity() {
         busy = false
         trimButton.isEnabled = true
         progress.visibility = ProgressBar.GONE
+        progress.isIndeterminate = true
+        progress.progress = 0
+        Trimmer.onProgress = null
     }
 
     /** Dialog showing a stack trace; tapping the message copies it. */
