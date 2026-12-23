@@ -373,6 +373,8 @@ class MainActivity : AppCompatActivity() {
 
         val outCache = File(cacheDir, "out.$outExt")
         trimmer(this, uri, outCache, startMs * 1000, endMs * 1000, outExt, fast)
+        log("doTrim: trimmer done out=${outCache.length()}b scheme=${uri.scheme}")
+        main.post { toast("Saving…") }
 
         when (uri.scheme) {
             "file" -> {
@@ -412,6 +414,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 pendingOut = outCache
                 pendingName = Clips.outputName(base, ext, 1)
+                log("doTrim: launching save picker as $pendingName")
                 main.post { createDoc.launch(Clips.outputName(base, ext, 1)) }
             }
         }
