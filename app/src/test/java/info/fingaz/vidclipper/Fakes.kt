@@ -137,6 +137,7 @@ class FakeCodec(val mime: String, val isEncoder: Boolean) : CodecHandle {
     var stopped = false
     var closed = false
     var eosSignals = 0
+    var eosInputQueued = 0
 
     private fun guard() {
         if (++calls > 200_000) error("loop guard: codec spinning")
@@ -173,6 +174,7 @@ class FakeCodec(val mime: String, val isEncoder: Boolean) : CodecHandle {
         dup.position(offset)
         dup.get(bytes)
         if (flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+            if (isEncoder) eosInputQueued++
             outputQueue += Queued(ptsUs, ByteArray(0), flags)
         } else if (isEncoder) {
             outputQueue += Queued(ptsUs, bytes, flags)

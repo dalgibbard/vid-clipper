@@ -128,9 +128,9 @@ class TrimmerEngineTest {
         // frames 1s and 2s of a [1s, 3s) range, shifted to start at 0
         assertEquals(listOf(0L, 1_000_000L), mux.ptsFor(0))
         assertEquals(listOf(0L, 1_000_000L), mux.ptsFor(1))
-        // each encoder got EOS exactly once
+        // each encoder got EOS exactly once (queued input buffer, not signalEndOfInputStream)
         assertEquals(2, f.encoders.size)
-        assertTrue(f.encoders.all { it.eosSignals == 1 })
+        assertTrue(f.encoders.all { it.eosInputQueued == 1 })
         assertTrue(f.encoders.all { it.started && it.stopped && it.closed })
         // temp tracks are cleaned up
         assertFalse(File(dir, "vid_track.mp4").exists())
