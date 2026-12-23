@@ -12,8 +12,8 @@ android {
         applicationId = "info.fingaz.vidclipper"
         minSdk = 24
         targetSdk = 34
-        versionCode = 33
-        versionName = "0.2.30"
+        versionCode = 34
+        versionName = "0.3.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -48,6 +48,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+    implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-effect:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
     implementation("com.google.android.material:material:1.12.0")
 
     testImplementation("junit:junit:4.13.2")
@@ -77,7 +80,9 @@ tasks.register<JacocoReport>("jacocoTestReport") {
             exclude(
                 "**/R.class",
                 "**/R$*.class",
-                "**/BuildConfig.*"
+                "**/BuildConfig.*",
+                // thin adapter over Media3 Transformer; needs real codecs, exercised on-device
+                "**/TransformerClipExporter*.class"
             )
         }
     )

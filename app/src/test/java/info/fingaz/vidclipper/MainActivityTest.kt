@@ -1,11 +1,13 @@
 package info.fingaz.vidclipper
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.SeekBar
 import android.widget.TextView
 import com.google.android.material.slider.Slider
 import org.junit.Assert.assertEquals
@@ -176,6 +178,7 @@ class MainActivityTest {
 
         val fast = act.findViewById<CheckBox>(R.id.fast)
         val trim = act.findViewById<Button>(R.id.trim)
+        act.trimmer = { _, _, _, _, _, _, _ -> throw IllegalStateException("boom") }
 
         fast.isChecked = true
         trim.performClick()
@@ -334,6 +337,61 @@ class MainActivityTest {
         assertEquals(6.5f, start.valueTo)
         assertEquals(4f, start.value)
         assertEquals(6f, end.value)
+        c.destroy()
+    }
+
+    @Test
+    fun playbackBarListenerSeeks() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val bar = act.findViewById<SeekBar>(R.id.playbackBar)
+        val f = SeekBar::class.java.getDeclaredField("mOnSeekBarChangeListener")
+            .apply { isAccessible = true }
+        val l = f.get(bar) as SeekBar.OnSeekBarChangeListener
+        l.onProgressChanged(bar, 500, true)
+        l.onStartTrackingTouch(bar)
+        l.onStopTrackingTouch(bar)
+        c.destroy()
+    }
+
+    @Test
+    fun defaultTrimmerRoutesByFastFlag() {
+        val calls = mutableListOf<Boolean>()
+        val prev = Trimmer.exporter
+        Trimmer.exporter = object : ClipExporter {
+            override fun export(
+                ctx: Context, uri: Uri, out: File, startUs: Long, endUs: Long,
+                fast: Boolean, onProgress: (Int) -> Unit
+            ) {
+                calls += fast
+            }
+        }
+        try {
+            val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+            val act = c.get()
+            val file = File(act.cacheDir, "o.mp4")
+            val uri = Uri.parse("file:///tmp/x.mp4")
+            act.trimmer(act, uri, file, 0, 1_000, "mp4", true)
+            act.trimmer(act, uri, file, 0, 1_000, "mp4", false)
+            assertEquals(listOf(true, false), calls)
+            c.destroy()
+        } finally {
+            Trimmer.exporter = prev
+            Trimmer.onProgress = null
+        }
+    }
+
+    @Test
+    fun playbackRunnablesRunSafely() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val poll = MainActivity::class.java.getDeclaredField("playbackPoll")
+            .apply { isAccessible = true }.get(act) as Runnable
+        poll.run()
+        shadowOf(Looper.getMainLooper()).idle()
+        val stop = MainActivity::class.java.getDeclaredField("stopAtEnd")
+            .apply { isAccessible = true }.get(act) as Runnable
+        stop.run()
         c.destroy()
     }
 

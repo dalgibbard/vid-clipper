@@ -372,6 +372,7 @@ class MainActivity : AppCompatActivity() {
         val outExt = Clips.outputExt(ext)
 
         val outCache = File(cacheDir, "out.$outExt")
+        outCache.delete()
         trimmer(this, uri, outCache, startMs * 1000, endMs * 1000, outExt, fast)
         log("doTrim: trimmer done out=${outCache.length()}b scheme=${uri.scheme}")
         main.post { toast("Saving…") }

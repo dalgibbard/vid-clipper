@@ -29,6 +29,8 @@ activity flow (intents, sliders, trim, save-beside-original for file:// and
 content:// URIs, save-picker fallback, watchdog). HTML report at
 `app/build/reports/jacoco/jacocoTestReport/html/index.html`.
 
-The thin real `MediaExtractor`/`MediaCodec`/`MediaMuxer` adapters
-(`RealSource`/`RealCodec`/`RealMuxer`) only run on a device and are not
-exercised by unit tests. Current line coverage: ~82%.
+The trim itself runs on Media3 Transformer (`TransformerClipExporter`): the
+"Fast cut" path uses Transformer's trim optimisation (transmux, keyframe
+aligned), and unticked re-encodes for frame-accurate cuts. That adapter needs
+real codecs, so it is excluded from the unit-coverage measure and exercised
+on-device. Current line coverage: 80%.
