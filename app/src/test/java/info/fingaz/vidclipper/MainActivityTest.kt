@@ -382,6 +382,54 @@ class MainActivityTest {
     }
 
     @Test
+    fun withoutTreeStripsTreeSegment() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val tree = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AMovies/document/primary%3AMovies%2Fclip.mp4")
+        assertEquals(
+            "content://com.android.externalstorage.documents/document/primary%3AMovies%2Fclip.mp4",
+            act.withoutTree(tree).toString()
+        )
+        val plain = Uri.parse("content://x/document/abc")
+        assertEquals(plain, act.withoutTree(plain))
+        val noAuth = Uri.parse("content:///tree/1/document/2")
+        assertEquals(Uri.parse("content:///document/2"), act.withoutTree(noAuth))
+        c.destroy()
+    }
+
+    @Test
+    fun openAndShareUsePlainUriAndExactMime() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val tree = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AMovies/document/primary%3AMovies%2Fclip.mp4")
+        val open = MainActivity::class.java.getDeclaredMethod("openSaved", Uri::class.java, String::class.java)
+            .apply { isAccessible = true }
+        open.invoke(act, tree, "clip_1.mp4")
+        val view = shadowOf(act).nextStartedActivity
+        assertNotNull(view)
+        assertEquals(Intent.ACTION_VIEW, view.action)
+        assertEquals("video/mp4", view.type)
+        assertEquals("content://com.android.externalstorage.documents/document/primary%3AMovies%2Fclip.mp4", view.dataString)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, view.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+        val share = MainActivity::class.java.getDeclaredMethod("shareSaved", Uri::class.java, String::class.java)
+            .apply { isAccessible = true }
+        share.invoke(act, tree, "clip_1.mkv")
+        val chooser = shadowOf(act).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val inner = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        assertNotNull(inner)
+        assertEquals("video/x-matroska", inner!!.type)
+
+        // file:// goes through FileProvider
+        val f = File(act.cacheDir, "clip_1.mp4").apply { writeBytes("x".toByteArray()) }
+        open.invoke(act, Uri.fromFile(f), "clip_1.mp4")
+        val fromFile = shadowOf(act).nextStartedActivity
+        assertTrue(fromFile.dataString!!.startsWith("content://info.fingaz.vidclipper.files/"))
+        c.destroy()
+    }
+
+    @Test
     fun defaultTrimmerRoutesByFastFlag() {
         val calls = mutableListOf<Boolean>()
         val prev = Trimmer.exporter

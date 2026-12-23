@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingOut: File? = null
     private var pendingName: String? = null
     private var lastSavedUri: Uri? = null
+    private var lastSavedName: String? = null
     private var currentUri: Uri? = null
     private var lastPreviewSeek = 0L
     private var thumbRun: Runnable? = null
@@ -467,6 +468,7 @@ class MainActivity : AppCompatActivity() {
     private fun onSaved(name: String, uri: Uri?, tmp: File?) {
         runCatching { tmp?.delete() }
         lastSavedUri = uri
+        lastSavedName = name
         main.post {
             resetUi()
             showSavedSnackbar(name, uri)
@@ -476,7 +478,7 @@ class MainActivity : AppCompatActivity() {
     private fun showSavedSnackbar(name: String, uri: Uri?) {
         val bar = Snackbar.make(findViewById(R.id.root), getString(R.string.saved, name), Snackbar.LENGTH_LONG)
         if (uri != null) {
-            bar.setAction(R.string.open_action) { openSaved(uri) }
+            bar.setAction(R.string.open_action) { openSaved(uri, name) }
             val group = bar.view as? ViewGroup
             if (group != null) {
                 val share = TextView(this).apply {
@@ -486,7 +488,7 @@ class MainActivity : AppCompatActivity() {
                     val pad = (16 * resources.displayMetrics.density).toInt()
                     setPadding(pad, pad, pad, pad)
                     setOnClickListener {
-                        shareSaved(uri)
+                        shareSaved(uri, name)
                         bar.dismiss()
                     }
                 }
@@ -496,35 +498,56 @@ class MainActivity : AppCompatActivity() {
         bar.show()
     }
 
-    private fun shareableUri(uri: Uri): Uri =
+    private fun shareableUri(uri: Uri): Uri {
         if (uri.scheme == "file") {
-            FileProvider.getUriForFile(this, "$packageName.files", File(uri.path!!))
-        } else uri
+            return FileProvider.getUriForFile(this, "$packageName.files", File(uri.path!!))
+        }
+        // Tree URIs confuse external viewers (they show the raw document id);
+        // hand out a plain document URI, and for MediaStore the media URI.
+        val plain = runCatching { withoutTree(uri) }.getOrDefault(uri)
+        val auth = plain.authority ?: return plain
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            auth.contains("providers.media")
+        ) {
+            runCatching { android.provider.MediaStore.getMediaUri(this, plain) }.getOrNull()?.let { return it }
+        }
+        return plain
+    }
 
-    private fun openSaved(uri: Uri) {
+    private fun mimeFor(name: String): String = Clips.mimeOf(Clips.splitName(name).second)
+
+    private fun openSaved(uri: Uri, name: String) {
         runCatching {
             val u = shareableUri(uri)
             startActivity(
                 Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(u, "video/*")
+                    .setDataAndType(u, mimeFor(name))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             )
         }.onFailure { toast("No app to open") }
     }
 
-    private fun shareSaved(uri: Uri) {
+    private fun shareSaved(uri: Uri, name: String) {
         runCatching {
             val u = shareableUri(uri)
             startActivity(
                 Intent.createChooser(
                     Intent(Intent.ACTION_SEND)
-                        .setType("video/*")
+                        .setType(mimeFor(name))
                         .putExtra(Intent.EXTRA_STREAM, u)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
                     getString(R.string.share)
                 )
             )
         }.onFailure { toast("Share failed") }
+    }
+
+    /** Drops the /tree/<treeId> part of a documents URI so it addresses the document directly. */
+    internal fun withoutTree(uri: Uri): Uri {
+        if (!uri.pathSegments.contains("tree")) return uri
+        val auth = uri.authority ?: return uri
+        val docId = DocumentsContract.getDocumentId(uri)
+        return DocumentsContract.buildDocumentUri(auth, docId)
     }
 
     /** Folder document URI for the original's parent, via its document tree. */
