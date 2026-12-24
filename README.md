@@ -55,9 +55,10 @@ environment variables are set:
 ## Releases and CI
 
 - Pushing or merging to `master` runs tests, lint and `assembleRelease`, then
-  creates the GitHub Release `v<versionName>` (or refreshes its APK asset) with
-  the signed APK and a SHA-256 checksum. Bump `versionName` and `versionCode`
-  in `app/build.gradle.kts` for each release.
+  creates the GitHub Release `v<versionName>` with the signed APK and a SHA-256
+  checksum. If that release already exists it is left unchanged, so bump
+  `versionName` and `versionCode` in `app/build.gradle.kts` for each release;
+  release tags are not moved.
 - Pull requests never trigger workflows on their own. To build a PR, a
   repository writer dispatches the `pr-build` workflow with the PR number
   (Actions UI, or `gh workflow run pr-build.yml -f pr=<number>`). It runs the
@@ -65,6 +66,11 @@ environment variables are set:
   only read permissions and no signing secrets.
 - The signing key lives only in GitHub Actions secrets (`KEYSTORE_BASE64`,
   `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`); it is not in the repo.
+- CodeQL runs on pushes to `master`, weekly, and on demand; Dependabot watches
+  Gradle dependencies and GitHub Actions weekly, and Dependabot alerts, security
+  updates, secret scanning, push protection and private vulnerability reporting
+  are enabled in the repository settings. Dependabot PRs do not trigger CI on
+  their own under the PR gating above; dispatch `pr-build` for them if needed.
 
 ## Tests
 

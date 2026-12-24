@@ -77,9 +77,8 @@ jobs:
           NOTES=$(printf 'Signed release APK for version %s (code %s).\nSHA-256: %s' \
             "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.code }}" "${{ steps.version.outputs.sha }}")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; refreshing its APK asset and notes"
-            gh release upload "$TAG" "${{ steps.version.outputs.apk }}" --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$NOTES"
+            echo "Release $TAG already exists; keeping its tag, APK and notes unchanged. Bump versionName/versionCode for a new release."
+            exit 0
           else
             gh release create "$TAG" "${{ steps.version.outputs.apk }}" \
               --repo "$GITHUB_REPOSITORY" \
