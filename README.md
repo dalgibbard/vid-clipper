@@ -13,8 +13,14 @@ A minimal Android video trimmer. No library, no editor, no upload - just a cut.
   keyframe). "Exact" re-encodes for frame-accurate cuts.
 - "Adjust" opens a sheet for audio (mute, volume 0-200%), rotation (90 degree
   steps) and crop (aspect presets or a freeform crop box dragged on the
-  preview). Any adjustment needs a re-encode, so Fast is locked out while one
-  is active; the preview shows rotation, crop and muted audio live.
+  preview). Changes preview live as a draft; Apply commits them, Cancel
+  restores the previous state. Any adjustment needs a re-encode, so Fast is
+  locked out while one is active.
+- Saves keep clean `_n` names: MediaStore videos get a new entry beside the
+  original; when the system picker would auto-rename a collision (`name (2)`)
+  the app offers to overwrite and renames the new file back to `name` (or the
+  next free `_n`). Open/Share hand out a FileProvider copy carrying the real
+  filename.
 - Keeps no data between sessions: temp clips, logs and crash notes are
   purged on start and exit.
 
@@ -45,4 +51,4 @@ The trim itself runs on Media3 Transformer (`TransformerClipExporter`): the
 "Fast" path uses Transformer's trim optimisation (transmux, keyframe aligned),
 "Exact" re-encodes for frame-accurate cuts. That adapter needs real codecs, so
 it is excluded from the unit-coverage measure and exercised on-device. Current
-line coverage: 86%.
+line coverage: 81%.

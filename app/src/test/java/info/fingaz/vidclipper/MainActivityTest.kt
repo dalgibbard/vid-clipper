@@ -405,6 +405,7 @@ class MainActivityTest {
         val open = MainActivity::class.java.getDeclaredMethod("openSaved", Uri::class.java, String::class.java)
             .apply { isAccessible = true }
         open.invoke(act, tree, "clip_1.mp4")
+        waitFor { shadowOf(act).peekNextStartedActivity() != null }
         val view = shadowOf(act).nextStartedActivity
         assertNotNull(view)
         assertEquals(Intent.ACTION_VIEW, view.action)
@@ -415,6 +416,7 @@ class MainActivityTest {
         val share = MainActivity::class.java.getDeclaredMethod("shareSaved", Uri::class.java, String::class.java)
             .apply { isAccessible = true }
         share.invoke(act, tree, "clip_1.mkv")
+        waitFor { shadowOf(act).peekNextStartedActivity() != null }
         val chooser = shadowOf(act).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val inner = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
@@ -502,6 +504,13 @@ class MainActivityTest {
 
         overlay.setup(1000, 500, CropRect(0.2f, 0.1f, 0.8f, 0.9f), null)
         act.findViewById<Button>(R.id.cropApply).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        // still in the draft: the adjust sheet comes back for confirmation
+        assertEquals(0f, act.edits.crop.left, 0.001f)
+        val sheet = ShadowDialog.getLatestDialog()
+        assertNotNull(sheet)
+        sheet!!.findViewById<Button>(R.id.sheetApply)!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0.2f, act.edits.crop.left, 0.001f)
         assertEquals("custom", act.edits.cropPreset)
         assertEquals(View.GONE, overlay.visibility)
@@ -512,6 +521,9 @@ class MainActivityTest {
         start.invoke(act)
         overlay.setup(1000, 500, CropRect(0f, 0f, 0.5f, 0.5f), null)
         act.findViewById<Button>(R.id.cropCancel).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        ShadowDialog.getLatestDialog()?.findViewById<Button>(R.id.sheetCancel)?.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0.2f, act.edits.crop.left, 0.001f)
         assertEquals(View.GONE, overlay.visibility)
         c.destroy()
@@ -519,7 +531,7 @@ class MainActivityTest {
     }
 
     @Test
-    fun adjustSheetOpensWithControls() {
+    fun adjustSheetDraftCommitsOnlyOnApply() {
         val file = File.createTempFile("sheet", ".mp4")
         val c = Robolectric.buildActivity(
             MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.fromFile(file))
@@ -532,15 +544,28 @@ class MainActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         val dlg = ShadowDialog.getLatestDialog()
         assertNotNull(dlg)
-        dlg?.findViewById<android.widget.SeekBar>(R.id.volumeBar)?.let { bar ->
-            val f = android.widget.SeekBar::class.java.getDeclaredField("mOnSeekBarChangeListener")
-                .apply { isAccessible = true }
-            val l = f.get(bar) as android.widget.SeekBar.OnSeekBarChangeListener
-            l.onProgressChanged(bar, 150, true)
-            assertEquals(150, act.edits.volumePct)
-            assertTrue(act.edits.hasEffects)
-        }
-        dlg?.dismiss()
+        val bar = dlg!!.findViewById<android.widget.SeekBar>(R.id.volumeBar)!!
+        val f = android.widget.SeekBar::class.java.getDeclaredField("mOnSeekBarChangeListener")
+            .apply { isAccessible = true }
+        val l = f.get(bar) as android.widget.SeekBar.OnSeekBarChangeListener
+        l.onProgressChanged(bar, 150, true)
+        // not committed until Apply
+        assertEquals(100, act.edits.volumePct)
+        dlg.findViewById<Button>(R.id.sheetApply)!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(150, act.edits.volumePct)
+        assertTrue(act.edits.hasEffects)
+
+        // Cancel path: draft discarded
+        act.findViewById<Button>(R.id.adjust).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val dlg2 = ShadowDialog.getLatestDialog()!!
+        val bar2 = dlg2.findViewById<android.widget.SeekBar>(R.id.volumeBar)!!
+        val l2 = f.get(bar2) as android.widget.SeekBar.OnSeekBarChangeListener
+        l2.onProgressChanged(bar2, 20, true)
+        dlg2.findViewById<Button>(R.id.sheetCancel)!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(150, act.edits.volumePct)
         c.destroy()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -594,14 +619,90 @@ class MainActivityTest {
         MainActivity::class.java.getDeclaredField("videoW").apply { isAccessible = true }.setInt(act, 1000)
         MainActivity::class.java.getDeclaredField("videoH").apply { isAccessible = true }.setInt(act, 500)
         act.edits = Edits(rotation = 90, crop = CropRect(0f, 0f, 0.5f, 0.5f), cropPreset = "custom")
-        val listM = MainActivity::class.java.getDeclaredMethod("previewEffectList")
+        val listM = MainActivity::class.java.getDeclaredMethod("previewEffectList", Edits::class.java)
             .apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
-        val effects = listM.invoke(act) as List<Any>
+        val effects = listM.invoke(act, act.edits) as List<Any>
         assertEquals(3, effects.size) // Crop, ScaleAndRotate, Presentation
         MainActivity::class.java.getDeclaredField("cropEditing")
             .apply { isAccessible = true }.setBoolean(act, true)
-        assertTrue((listM.invoke(act) as List<Any>).isEmpty())
+        assertTrue((listM.invoke(act, act.edits) as List<Any>).isEmpty())
+        c.destroy()
+    }
+
+    @Test
+    fun siblingUriDerivesPathSiblingOnly() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val m = MainActivity::class.java.getDeclaredMethod("siblingUri", Uri::class.java, String::class.java)
+            .apply { isAccessible = true }
+        val doc = Uri.parse("content://test.docs/document/primary%3AMovies%2Fclip_1.mp4%20(2)")
+        assertEquals(
+            "content://test.docs/document/primary%3AMovies%2Fclip_1.mp4",
+            m.invoke(act, doc, "clip_1.mp4")?.toString()
+        )
+        assertNull(m.invoke(act, Uri.parse("content://test.docs/document/2307"), "clip_1.mp4"))
+        assertNull(m.invoke(act, Uri.parse("file:///tmp/a.mp4"), "clip_1.mp4"))
+        c.destroy()
+    }
+
+    @Test
+    fun overwritePickedReplacesExistingAndFixesName() {
+        val dir = File.createTempFile("docs", "").let { it.delete(); it.mkdirs(); it }
+        val treeUri = DocumentsContract.buildTreeDocumentUri("test.docs", "primary:Movies/clip_1.mp4")
+        val provider = FakeDocsProvider(dir, treeUri)
+        provider.attachInfo(
+            RuntimeEnvironment.getApplication(),
+            android.content.pm.ProviderInfo().apply { authority = "test.docs" }
+        )
+        ShadowContentResolver.registerProviderInternal("test.docs", provider)
+        val existing = File(dir, "clip_1.mp4").apply { writeBytes("old".toByteArray()) }
+        val dupName = "clip_1.mp4 (2)"
+        val dup = File(dir, dupName).apply { writeBytes(ByteArray(0)) }
+        provider.created["primary:Movies/$dupName"] = dup
+        val dupUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, "primary:Movies/$dupName")
+
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val tmp = File(act.cacheDir, "out.mp4").apply { writeBytes("new-content".toByteArray()) }
+        val m = MainActivity::class.java.getDeclaredMethod(
+            "overwritePicked", Uri::class.java, File::class.java, String::class.java
+        ).apply { isAccessible = true }
+        m.invoke(act, dupUri, tmp, "clip_1.mp4")
+        waitFor { !tmp.exists() && existing.readText() == "new-content" }
+        assertFalse(File(dir, dupName).exists())
+        c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun shareCopyUsesCacheFileWithRealName() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val src = File(act.cacheDir, "src.mp4").apply { writeBytes("hello".toByteArray()) }
+        val m = MainActivity::class.java.getDeclaredMethod("shareCopy", Uri::class.java, String::class.java)
+            .apply { isAccessible = true }
+        // Robolectric gives every test a fresh temp data dir; FileProvider's
+        // static strategy cache would otherwise keep a stale root path.
+        androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            .apply { isAccessible = true }.let { (it.get(null) as MutableMap<*, *>).clear() }
+        val u = m.invoke(act, Uri.fromFile(src), "clip_1.mp4") as Uri
+        assertTrue(u.toString().contains("/share/clip_1.mp4"))
+        assertEquals("hello", File(act.cacheDir, "share/clip_1.mp4").readText())
+        assertNull(m.invoke(act, Uri.parse("content://nonexistent.provider/document/1"), "x.mp4"))
+        c.destroy()
+    }
+
+    @Test
+    fun mediaStoreSaveSkipsNonMediaUris() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val tmp = File(act.cacheDir, "m.mp4").apply { writeBytes("x".toByteArray()) }
+        val m = MainActivity::class.java.getDeclaredMethod(
+            "mediaStoreSave", Uri::class.java, File::class.java, String::class.java, String::class.java
+        ).apply { isAccessible = true }
+        assertFalse(m.invoke(act, Uri.fromFile(tmp), tmp, "clip", "mp4") as Boolean)
+        assertFalse(m.invoke(act, Uri.parse("content://media/external/video/media/1"), tmp, "clip", "mp4") as Boolean)
         c.destroy()
     }
 

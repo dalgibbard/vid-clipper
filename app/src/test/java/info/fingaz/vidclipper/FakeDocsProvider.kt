@@ -41,14 +41,35 @@ class FakeDocsProvider(private val dir: File, private val treeUri: Uri) : Conten
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        if (method != METHOD_CREATE_DOCUMENT) return super.call(method, arg, extras)
-        val name = extras!!.getString(DocumentsContract.Document.COLUMN_DISPLAY_NAME)!!
-        val f = File(dir, name)
-        f.writeBytes(ByteArray(0))
-        val id = "primary:Movies/$name"
-        created[id] = f
-        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-        return Bundle().apply { putParcelable("uri", uri) }
+        return when (method) {
+            METHOD_CREATE_DOCUMENT -> {
+                val name = extras!!.getString(DocumentsContract.Document.COLUMN_DISPLAY_NAME)!!
+                val f = File(dir, name)
+                f.writeBytes(ByteArray(0))
+                val id = "primary:Movies/$name"
+                created[id] = f
+                Bundle().apply { putParcelable("uri", DocumentsContract.buildDocumentUriUsingTree(treeUri, id)) }
+            }
+            METHOD_RENAME_DOCUMENT -> {
+                val srcUri: Uri = extras!!.getParcelable("uri") ?: return null
+                val newName = extras.getString(DocumentsContract.Document.COLUMN_DISPLAY_NAME)!!
+                val oldId = DocumentsContract.getDocumentId(srcUri)
+                val oldF = created.remove(oldId) ?: File(dir, oldId.substringAfterLast('/'))
+                val newId = "primary:Movies/$newName"
+                val dst = File(dir, newName)
+                if (dst.exists() && dst != oldF) return null
+                if (oldF.exists()) oldF.renameTo(dst)
+                created[newId] = dst
+                Bundle().apply { putParcelable("uri", DocumentsContract.buildDocumentUriUsingTree(treeUri, newId)) }
+            }
+            METHOD_DELETE_DOCUMENT -> {
+                val srcUri: Uri = extras?.getParcelable("uri") ?: arg?.let { Uri.parse(it) } ?: return null
+                val id = DocumentsContract.getDocumentId(srcUri)
+                (created.remove(id) ?: File(dir, id.substringAfterLast('/'))).delete()
+                Bundle()
+            }
+            else -> super.call(method, arg, extras)
+        }
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
@@ -69,5 +90,7 @@ class FakeDocsProvider(private val dir: File, private val treeUri: Uri) : Conten
 
     companion object {
         const val METHOD_CREATE_DOCUMENT = "android:createDocument"
+        const val METHOD_RENAME_DOCUMENT = "android:renameDocument"
+        const val METHOD_DELETE_DOCUMENT = "android:deleteDocument"
     }
 }

@@ -79,6 +79,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Current audio/video adjustments (never persisted between sessions). */
     internal var edits = Edits()
+    private var draft = Edits()
     private var cropEditing = false
 
     @Volatile
@@ -119,23 +120,32 @@ class MainActivity : AppCompatActivity() {
             pendingOut = null
             pendingName = null
             if (uri != null && f != null) {
-                val displayName = name ?: uri.lastPathSegment ?: "clip"
-                if (uriSize(uri) > 0) {
+                val expected = name ?: uri.lastPathSegment ?: "clip"
+                val actual = queryName(uri)
+                // A provider that refuses to overwrite silently appends " (n)"
+                // to the name (after the extension); treat that as a collision.
+                val renamed = actual.isNotEmpty() && actual != expected
+                val existing = renamed || uriSize(uri) > 0
+                if (existing) {
                     AlertDialog.Builder(this)
                         .setTitle(R.string.overwrite_title)
-                        .setMessage(getString(R.string.overwrite_message, displayName))
-                        .setPositiveButton(R.string.overwrite) { _, _ -> saveToPicked(uri, f, displayName) }
+                        .setMessage(getString(R.string.overwrite_message, expected))
+                        .setPositiveButton(R.string.overwrite) { _, _ ->
+                            if (renamed) overwritePicked(uri, f, expected) else saveToPicked(uri, f, expected)
+                        }
                         .setNegativeButton(R.string.cancel) { _, _ ->
+                            if (renamed) runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
                             runCatching { f.delete() }
                             resetUi()
                         }
                         .setOnCancelListener {
+                            if (renamed) runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
                             runCatching { f.delete() }
                             resetUi()
                         }
                         .show()
                 } else {
-                    saveToPicked(uri, f, displayName)
+                    saveToPicked(uri, f, expected)
                 }
             } else {
                 f?.delete()
@@ -157,6 +167,52 @@ class MainActivity : AppCompatActivity() {
                 main.post { resetUi() }
             }
         }
+    }
+
+    /**
+     * The picker's provider created a fresh doc under an auto-renamed name
+     * because the requested one existed. Write the export, remove the old
+     * document (when its URI can be derived) and rename the new one to the
+     * clean requested name (or the next free `_n` name).
+     */
+    private fun overwritePicked(newUri: Uri, f: File, requested: String) {
+        io.execute {
+            try {
+                writeToUri(newUri, f)
+                siblingUri(newUri, requested)?.let { old ->
+                    runCatching { DocumentsContract.deleteDocument(contentResolver, old) }
+                        .onFailure { log("delete existing failed: ${it.message}") }
+                }
+                val (base, ext) = Clips.splitName(requested)
+                var finalUri = newUri
+                var finalName = queryName(newUri)
+                for (n in 1..50) {
+                    val candidate = if (n == 1) requested else Clips.outputName(base, ext, n)
+                    val r = runCatching { DocumentsContract.renameDocument(contentResolver, newUri, candidate) }.getOrNull()
+                    if (r != null && queryName(r) == candidate) {
+                        finalUri = r
+                        finalName = candidate
+                        break
+                    }
+                }
+                log("overwrite picked: requested=$requested final=$finalName")
+                onSaved(finalName, finalUri, f)
+            } catch (t: Throwable) {
+                log("picker overwrite failed: ${t.javaClass.simpleName}: ${t.message}")
+                runCatching { f.delete() }
+                toast("Save failed: ${t.message}")
+                main.post { resetUi() }
+            }
+        }
+    }
+
+    /** Existing sibling document URI for a path-style document id, if derivable. */
+    private fun siblingUri(uri: Uri, name: String): Uri? {
+        val auth = uri.authority ?: return null
+        val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
+        if (!id.contains(':') || !id.contains('/')) return null
+        val parent = id.substringBeforeLast('/')
+        return runCatching { DocumentsContract.buildDocumentUri(auth, "$parent/$name") }.getOrNull()
     }
 
     /** Truncating write: "wt" so an existing document is replaced, not patched. */
@@ -345,23 +401,23 @@ class MainActivity : AppCompatActivity() {
         applyPreviewEffects()
     }
 
-    private fun previewEffectList(): List<androidx.media3.common.Effect> {
+    private fun previewEffectList(e: Edits = edits): List<androidx.media3.common.Effect> {
         if (cropEditing) return emptyList()
         val list = ArrayList<androidx.media3.common.Effect>()
-        val c = edits.crop
+        val c = e.crop
         if (c.isCropped) {
             val n = c.ndc()
             list.add(androidx.media3.effect.Crop(n[0], n[1], n[2], n[3]))
         }
-        if (edits.normRotation != 0) {
+        if (e.normRotation != 0) {
             list.add(
                 androidx.media3.effect.ScaleAndRotateTransformation.Builder()
-                    .setRotationDegrees(edits.normRotation.toFloat())
+                    .setRotationDegrees(e.normRotation.toFloat())
                     .build()
             )
         }
         if (list.isNotEmpty() && videoW > 0 && videoH > 0) {
-            val (ow, oh) = Clips.outputSize(videoW, videoH, c, edits.normRotation)
+            val (ow, oh) = Clips.outputSize(videoW, videoH, c, e.normRotation)
             list.add(
                 androidx.media3.effect.Presentation.createForWidthAndHeight(
                     ow, oh, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT
@@ -371,14 +427,19 @@ class MainActivity : AppCompatActivity() {
         return list
     }
 
-    private fun applyPreviewEffects() {
-        runCatching { player.setVideoEffects(previewEffectList()) }
+    private fun applyPreviewEffects(e: Edits = edits) {
+        runCatching { player.setVideoEffects(previewEffectList(e)) }
             .onFailure { log("setVideoEffects failed: ${it.javaClass.simpleName}: ${it.message}") }
-        player.volume = if (edits.muted) 0f else edits.volumePct.coerceIn(0, 100) / 100f
+        player.volume = if (e.muted) 0f else e.volumePct.coerceIn(0, 100) / 100f
     }
 
-    private fun showAdjustSheet() {
+    /**
+     * Bottom sheet editing [draft] with live preview. Apply commits the draft,
+     * Cancel (or dismissing the sheet) restores the committed [edits].
+     */
+    private fun showAdjustSheet(resetDraft: Boolean = true) {
         if (durationMs == 0) return
+        if (resetDraft) draft = edits
         val sheet = BottomSheetDialog(this)
         val v = layoutInflater.inflate(R.layout.sheet_adjust, null)
         sheet.setContentView(v)
@@ -388,13 +449,15 @@ class MainActivity : AppCompatActivity() {
         val rotToggle = v.findViewById<MaterialButtonToggleGroup>(R.id.rotToggle)
         val cropToggle = v.findViewById<MaterialButtonToggleGroup>(R.id.cropToggle)
         val cropCustom = v.findViewById<MaterialButton>(R.id.cropCustom)
+        val cancel = v.findViewById<MaterialButton>(R.id.sheetCancel)
+        val apply = v.findViewById<MaterialButton>(R.id.sheetApply)
 
-        mute.isChecked = edits.muted
-        volBar.progress = edits.volumePct
-        volBar.isEnabled = !edits.muted
-        volLabel.text = getString(R.string.volume_label, edits.volumePct)
+        mute.isChecked = draft.muted
+        volBar.progress = draft.volumePct
+        volBar.isEnabled = !draft.muted
+        volLabel.text = getString(R.string.volume_label, draft.volumePct)
         rotToggle.check(
-            when (edits.normRotation) {
+            when (draft.normRotation) {
                 90 -> R.id.btnRot90
                 180 -> R.id.btnRot180
                 270 -> R.id.btnRot270
@@ -402,7 +465,7 @@ class MainActivity : AppCompatActivity() {
             }
         )
         cropToggle.isSelectionRequired = false
-        when (edits.cropPreset) {
+        when (draft.cropPreset) {
             CropPresets.R1x1 -> cropToggle.check(R.id.btnCrop1x1)
             CropPresets.R16x9 -> cropToggle.check(R.id.btnCrop16x9)
             CropPresets.R9x16 -> cropToggle.check(R.id.btnCrop9x16)
@@ -411,17 +474,22 @@ class MainActivity : AppCompatActivity() {
             else -> cropToggle.clearChecked()
         }
 
+        var goCrop = false
+        var committed = false
+
+        fun previewDraft() = applyPreviewEffects(draft)
+
         mute.setOnCheckedChangeListener { _, checked ->
-            edits = edits.copy(muted = checked)
+            draft = draft.copy(muted = checked)
             volBar.isEnabled = !checked
-            updateAdjustUi()
+            previewDraft()
         }
         volBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                edits = edits.copy(volumePct = progress)
+                draft = draft.copy(volumePct = progress)
                 volLabel.text = getString(R.string.volume_label, progress)
-                updateAdjustUi()
+                previewDraft()
             }
 
             override fun onStartTrackingTouch(sb: SeekBar) {}
@@ -435,8 +503,8 @@ class MainActivity : AppCompatActivity() {
                 R.id.btnRot270 -> 270
                 else -> 0
             }
-            edits = edits.copy(rotation = r)
-            updateAdjustUi()
+            draft = draft.copy(rotation = r)
+            previewDraft()
         }
         cropToggle.addOnButtonCheckedListener { _, id, checked ->
             if (!checked) return@addOnButtonCheckedListener
@@ -447,15 +515,29 @@ class MainActivity : AppCompatActivity() {
                 R.id.btnCrop4x3 -> CropPresets.R4x3
                 else -> CropPresets.NONE
             }
-            edits = edits.copy(
+            draft = draft.copy(
                 crop = CropPresets.forPreset(preset, videoW, videoH),
                 cropPreset = preset
             )
-            updateAdjustUi()
+            previewDraft()
         }
         cropCustom.setOnClickListener {
+            goCrop = true
             sheet.dismiss()
-            startCropEdit()
+        }
+        cancel.setOnClickListener { sheet.dismiss() }
+        apply.setOnClickListener {
+            committed = true
+            edits = draft
+            sheet.dismiss()
+            updateAdjustUi()
+        }
+        sheet.setOnDismissListener {
+            if (goCrop) {
+                startCropEdit()
+            } else if (!committed) {
+                applyPreviewEffects(edits)
+            }
         }
         sheet.show()
     }
@@ -466,31 +548,32 @@ class MainActivity : AppCompatActivity() {
             return
         }
         cropEditing = true
-        cropOverlay.setup(videoW, videoH, edits.crop, CropPresets.aspectOf(edits.cropPreset))
+        cropOverlay.setup(videoW, videoH, draft.crop, CropPresets.aspectOf(draft.cropPreset))
         cropOverlay.visibility = View.VISIBLE
         cropBar.visibility = View.VISIBLE
         trimButton.visibility = View.GONE
         applyPreviewEffects()
     }
 
+    /** Commits the crop box into the draft and returns to the adjust sheet. */
     private fun applyCropEdit() {
         val r = cropOverlay.rect
         val aspect = cropOverlay.aspectRatio
-        edits = edits.copy(
+        draft = draft.copy(
             crop = r,
             cropPreset = when {
                 !r.isCropped -> CropPresets.NONE
-                aspect != null && edits.cropPreset != CropPresets.NONE -> edits.cropPreset
+                aspect != null && draft.cropPreset != CropPresets.NONE -> draft.cropPreset
                 else -> CropPresets.CUSTOM
             }
         )
         endCropEdit()
-        updateAdjustUi()
+        showAdjustSheet(resetDraft = false)
     }
 
     private fun cancelCropEdit() {
         endCropEdit()
-        updateAdjustUi()
+        showAdjustSheet(resetDraft = false)
     }
 
     private fun endCropEdit() {
@@ -519,6 +602,7 @@ class MainActivity : AppCompatActivity() {
                     f.delete()
                 }
             }
+            File(cacheDir, "share").listFiles()?.forEach { runCatching { it.delete() } }
             File(filesDir, "vidclipper.log").delete()
             File(filesDir, "last-crash.txt").delete()
         }
@@ -740,11 +824,74 @@ class MainActivity : AppCompatActivity() {
                         log("direct save failed: ${t.message}")
                     }
                 }
+                if (mediaStoreSave(uri, outCache, base, ext)) return
                 pendingOut = outCache
                 pendingName = Clips.outputName(base, ext, 1)
                 log("doTrim: launching save picker as $pendingName")
                 main.post { createDoc.launch(Clips.outputName(base, ext, 1)) }
             }
+        }
+    }
+
+    /**
+     * Saves beside a MediaStore video (content://media/...) by inserting a new
+     * entry into the same RELATIVE_PATH with the next free `_n` name, keeping
+     * the extension intact and avoiding the provider's " (n)" auto-renames.
+     */
+    private fun mediaStoreSave(uri: Uri, outCache: File, base: String, ext: String): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return false
+        if (uri.authority != "media") return false
+        val collection = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val relPath: String
+        try {
+            var rp: String? = null
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.MediaStore.MediaColumns.RELATIVE_PATH),
+                null, null, null
+            )?.use { c -> if (c.moveToFirst()) rp = c.getString(0) }
+            relPath = rp?.takeIf { it.isNotEmpty() } ?: return false
+            val taken = HashSet<String>()
+            runCatching {
+                contentResolver.query(
+                    collection,
+                    arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME),
+                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                    arrayOf(relPath),
+                    null
+                )?.use { c -> while (c.moveToNext()) c.getString(0)?.let { taken.add(it) } }
+            }
+            val n = Clips.nextFreeNumber(base, ext) { it in taken }
+            val name = Clips.outputName(base, ext, n)
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, Clips.mimeOf(ext))
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val outUri = contentResolver.insert(collection, values) ?: return false
+            try {
+                contentResolver.openOutputStream(outUri, "w")?.use { out ->
+                    outCache.inputStream().use { it.copyTo(out) }
+                } ?: error("cannot write MediaStore entry")
+                contentResolver.update(
+                    outUri,
+                    android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                    },
+                    null, null
+                )
+                log("saved to MediaStore $relPath$name")
+                onSaved(name, outUri, outCache)
+                return true
+            } catch (t: Throwable) {
+                log("MediaStore save failed: ${t.javaClass.simpleName}: ${t.message}")
+                runCatching { contentResolver.delete(outUri, null, null) }
+                return false
+            }
+        } catch (t: Throwable) {
+            log("MediaStore save error: ${t.javaClass.simpleName}: ${t.message}")
+            return false
         }
     }
 
@@ -788,20 +935,45 @@ class MainActivity : AppCompatActivity() {
         // Tree URIs confuse external viewers (they show the raw document id);
         // hand out a plain document URI, and for MediaStore the media URI.
         val plain = runCatching { withoutTree(uri) }.getOrDefault(uri)
-        val auth = plain.authority ?: return plain
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
-            auth.contains("providers.media")
-        ) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             runCatching { android.provider.MediaStore.getMediaUri(this, plain) }.getOrNull()?.let { return it }
         }
         return plain
     }
 
+    /**
+     * Copies the saved clip into cache/share/<name> so Open/Share hand out a
+     * FileProvider URI with the real filename (some document providers report
+     * only an opaque document id to receivers).
+     */
+    private fun shareCopy(uri: Uri, name: String): Uri? = runCatching {
+        val dir = File(cacheDir, "share")
+        if (!dir.exists()) dir.mkdirs()
+        dir.listFiles()?.forEach { runCatching { it.delete() } }
+        val dst = File(dir, name)
+        val src: java.io.InputStream? =
+            if (uri.scheme == "file") File(uri.path!!).inputStream() else contentResolver.openInputStream(uri)
+        val input = src ?: error("cannot read $uri")
+        input.use { i -> dst.outputStream().use { i.copyTo(it) } }
+        FileProvider.getUriForFile(this, "$packageName.files", dst)
+    }.onFailure { log("share copy failed: ${it.javaClass.simpleName}: ${it.message}") }.getOrNull()
+
     private fun mimeFor(name: String): String = Clips.mimeOf(Clips.splitName(name).second)
 
     private fun openSaved(uri: Uri, name: String) {
+        if (uri.scheme == "file") {
+            startView(shareableUri(uri), name)
+            return
+        }
+        io.execute {
+            val u = shareCopy(uri, name)
+            main.post { startView(u ?: runCatching { shareableUri(uri) }.getOrNull(), name) }
+        }
+    }
+
+    private fun startView(u: Uri?, name: String) {
+        if (u == null) { toast("No app to open"); return }
         runCatching {
-            val u = shareableUri(uri)
             startActivity(
                 Intent(Intent.ACTION_VIEW)
                     .setDataAndType(u, mimeFor(name))
@@ -811,8 +983,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shareSaved(uri: Uri, name: String) {
+        if (uri.scheme == "file") {
+            startShare(shareableUri(uri), name)
+            return
+        }
+        io.execute {
+            val u = shareCopy(uri, name)
+            main.post { startShare(u ?: runCatching { shareableUri(uri) }.getOrNull(), name) }
+        }
+    }
+
+    private fun startShare(u: Uri?, name: String) {
+        if (u == null) { toast("Share failed"); return }
         runCatching {
-            val u = shareableUri(uri)
             startActivity(
                 Intent.createChooser(
                     Intent(Intent.ACTION_SEND)
