@@ -290,9 +290,38 @@ class MainActivity : AppCompatActivity() {
         timeline.onScrub = { us -> previewSeek(us / 1000) }
         timeline.onWindowChanged = { ws, we -> requestThumbs(ws, we) }
 
-        player = ExoPlayer.Builder(this).build()
+        player = buildPlayer()
         playerView.player = player
-        player.addListener(object : Player.Listener {
+
+        modeToggle.addOnButtonCheckedListener { _, _, checked ->
+            if (checked) updateModeHint()
+        }
+        updateModeHint()
+
+        findViewById<Button>(R.id.open).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
+        findViewById<Button>(R.id.openBig).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
+        playButton.setOnClickListener { togglePlay() }
+        trimButton.setOnClickListener { startTrim() }
+        findViewById<Button>(R.id.about).setOnClickListener { showAbout() }
+        adjustButton.setOnClickListener { showAdjustSheet() }
+        findViewById<Button>(R.id.btnStartMinus).setOnClickListener { nudge(start = true, deltaUs = -NUDGE_US) }
+        findViewById<Button>(R.id.btnStartPlus).setOnClickListener { nudge(start = true, deltaUs = NUDGE_US) }
+        findViewById<Button>(R.id.btnEndMinus).setOnClickListener { nudge(start = false, deltaUs = -NUDGE_US) }
+        findViewById<Button>(R.id.btnEndPlus).setOnClickListener { nudge(start = false, deltaUs = NUDGE_US) }
+
+        val uri = intentUri(intent)
+        log("onCreate uri=$uri")
+        if (uri == null) {
+            showEmptyState()
+        } else {
+            load(uri)
+        }
+    }
+
+    /** Creates the preview player with its listener (also used to rebuild it after an export). */
+    private fun buildPlayer(): ExoPlayer {
+        val p = ExoPlayer.Builder(this).build()
+        p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playButton.setText(if (isPlaying) R.string.pause else R.string.play)
                 if (isPlaying) {
@@ -331,30 +360,30 @@ class MainActivity : AppCompatActivity() {
                 toast("Cannot play: ${error.errorCodeName}")
             }
         })
+        return p
+    }
 
-        modeToggle.addOnButtonCheckedListener { _, _, checked ->
-            if (checked) updateModeHint()
-        }
-        updateModeHint()
-
-        findViewById<Button>(R.id.open).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
-        findViewById<Button>(R.id.openBig).setOnClickListener { openDoc.launch(arrayOf("video/*")) }
-        playButton.setOnClickListener { togglePlay() }
-        trimButton.setOnClickListener { startTrim() }
-        findViewById<Button>(R.id.about).setOnClickListener { showAbout() }
-        adjustButton.setOnClickListener { showAdjustSheet() }
-        findViewById<Button>(R.id.btnStartMinus).setOnClickListener { nudge(start = true, deltaUs = -NUDGE_US) }
-        findViewById<Button>(R.id.btnStartPlus).setOnClickListener { nudge(start = true, deltaUs = NUDGE_US) }
-        findViewById<Button>(R.id.btnEndMinus).setOnClickListener { nudge(start = false, deltaUs = -NUDGE_US) }
-        findViewById<Button>(R.id.btnEndPlus).setOnClickListener { nudge(start = false, deltaUs = NUDGE_US) }
-
-        val uri = intentUri(intent)
-        log("onCreate uri=$uri")
+    /**
+     * Recreates the preview player after an export. Transformer and ExoPlayer
+     * share process GL/codec resources; reusing the same instance can leave
+     * playback (and its effect chain) broken once the export finishes.
+     */
+    private fun rebuildPlayer() {
+        val uri = currentUri
+        log("rebuilding preview player uri=$uri")
+        runCatching { player.release() }
+        player = buildPlayer()
+        playerView.player = player
+        recoveryAttempts = 0
         if (uri == null) {
-            showEmptyState()
-        } else {
-            load(uri)
+            applyPreviewEffects()
+            return
         }
+        player.setMediaItem(MediaItem.fromUri(uri))
+        applyPreviewEffects()
+        main.removeCallbacks(previewRefresh)
+        player.prepare()
+        player.seekTo(startMs())
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1065,13 +1094,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resetUi() {
+        val afterExport = busy
         busy = false
         trimButton.isEnabled = true
         progress.visibility = ProgressBar.GONE
         progress.isIndeterminate = true
         progress.progress = 0
         Trimmer.onProgress = null
-        applyPreviewEffects()
+        if (afterExport && currentUri != null) rebuildPlayer() else applyPreviewEffects()
     }
 
     /** Dialog showing a stack trace; tapping the message copies it. */
