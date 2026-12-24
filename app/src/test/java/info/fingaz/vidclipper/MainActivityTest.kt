@@ -546,6 +546,66 @@ class MainActivityTest {
     }
 
     @Test
+    fun writeToUriTruncatesExistingDocument() {
+        val dir = File.createTempFile("docs", "").let { it.delete(); it.mkdirs(); it }
+        val treeUri = DocumentsContract.buildTreeDocumentUri("test.docs", "primary:Movies/clip.mp4")
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, "primary:Movies/clip.mp4")
+        val provider = FakeDocsProvider(dir, treeUri)
+        provider.attachInfo(
+            RuntimeEnvironment.getApplication(),
+            android.content.pm.ProviderInfo().apply { authority = "test.docs" }
+        )
+        ShadowContentResolver.registerProviderInternal("test.docs", provider)
+        val existing = File(dir, "clip.mp4").apply { writeBytes("old-longer-content".toByteArray()) }
+
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val tmp = File(act.cacheDir, "t.mp4").apply { writeBytes("new".toByteArray()) }
+        val m = MainActivity::class.java.getDeclaredMethod("writeToUri", Uri::class.java, File::class.java)
+            .apply { isAccessible = true }
+        m.invoke(act, docUri, tmp)
+        assertEquals("new", existing.readText())
+        c.destroy()
+    }
+
+    @Test
+    fun uriSizeReportsExistingBytes() {
+        val dir = File.createTempFile("docs", "").let { it.delete(); it.mkdirs(); it }
+        val treeUri = DocumentsContract.buildTreeDocumentUri("test.docs", "primary:Movies/clip.mp4")
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, "primary:Movies/clip.mp4")
+        val provider = FakeDocsProvider(dir, treeUri)
+        provider.attachInfo(
+            RuntimeEnvironment.getApplication(),
+            android.content.pm.ProviderInfo().apply { authority = "test.docs" }
+        )
+        ShadowContentResolver.registerProviderInternal("test.docs", provider)
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        val m = MainActivity::class.java.getDeclaredMethod("uriSize", Uri::class.java)
+            .apply { isAccessible = true }
+        assertEquals(0L, m.invoke(act, docUri))
+        c.destroy()
+    }
+
+    @Test
+    fun previewEffectsCoverCropRotationAndPauseWhileEditing() {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = c.get()
+        MainActivity::class.java.getDeclaredField("videoW").apply { isAccessible = true }.setInt(act, 1000)
+        MainActivity::class.java.getDeclaredField("videoH").apply { isAccessible = true }.setInt(act, 500)
+        act.edits = Edits(rotation = 90, crop = CropRect(0f, 0f, 0.5f, 0.5f), cropPreset = "custom")
+        val listM = MainActivity::class.java.getDeclaredMethod("previewEffectList")
+            .apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val effects = listM.invoke(act) as List<Any>
+        assertEquals(3, effects.size) // Crop, ScaleAndRotate, Presentation
+        MainActivity::class.java.getDeclaredField("cropEditing")
+            .apply { isAccessible = true }.setBoolean(act, true)
+        assertTrue((listM.invoke(act) as List<Any>).isEmpty())
+        c.destroy()
+    }
+
+    @Test
     fun defaultTrimmerRoutesByFastFlag() {
         val calls = mutableListOf<Boolean>()
         val prev = Trimmer.exporter

@@ -34,4 +34,7 @@
     <string name="apply_crop">Apply crop</string>
     <string name="cancel">Cancel</string>
     <string name="video_size_unknown">Video size unknown</string>
+    <string name="overwrite_title">File already exists</string>
+    <string name="overwrite_message">Overwrite %1$s? Its current contents will be replaced.</string>
+    <string name="overwrite">Overwrite</string>
 </resources>

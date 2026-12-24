@@ -54,13 +54,12 @@ class FakeDocsProvider(private val dir: File, private val treeUri: Uri) : Conten
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val id = DocumentsContract.getDocumentId(uri)
         val f = created[id] ?: File(dir, id.substringAfterLast('/')).also {
-            it.writeBytes(ByteArray(0))
+            if (!it.exists()) it.writeBytes(ByteArray(0))
             created[id] = it
         }
-        return ParcelFileDescriptor.open(
-            f,
-            ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
-        )
+        var flags = ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE
+        if (mode.contains("t")) flags = flags or ParcelFileDescriptor.MODE_TRUNCATE
+        return ParcelFileDescriptor.open(f, flags)
     }
 
     override fun getType(uri: Uri): String = "video/mp4"

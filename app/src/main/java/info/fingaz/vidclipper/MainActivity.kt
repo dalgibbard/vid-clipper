@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private var currentUri: Uri? = null
     private var lastPreviewSeek = 0L
     private var thumbRun: Runnable? = null
+    private var recoveryAttempts = 0
 
     /** Current audio/video adjustments (never persisted between sessions). */
     internal var edits = Edits()
@@ -118,19 +119,63 @@ class MainActivity : AppCompatActivity() {
             pendingOut = null
             pendingName = null
             if (uri != null && f != null) {
-                try {
-                    contentResolver.openOutputStream(uri)?.use { f.inputStream().copyTo(it) }
-                    onSaved(name ?: uri.lastPathSegment ?: "clip", uri, f)
-                } catch (t: Throwable) {
-                    f.delete()
-                    toast("Save failed: ${t.message}")
-                    resetUi()
+                val displayName = name ?: uri.lastPathSegment ?: "clip"
+                if (uriSize(uri) > 0) {
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.overwrite_title)
+                        .setMessage(getString(R.string.overwrite_message, displayName))
+                        .setPositiveButton(R.string.overwrite) { _, _ -> saveToPicked(uri, f, displayName) }
+                        .setNegativeButton(R.string.cancel) { _, _ ->
+                            runCatching { f.delete() }
+                            resetUi()
+                        }
+                        .setOnCancelListener {
+                            runCatching { f.delete() }
+                            resetUi()
+                        }
+                        .show()
+                } else {
+                    saveToPicked(uri, f, displayName)
                 }
             } else {
                 f?.delete()
                 resetUi()
             }
         }
+
+    /** Writes a trimmed temp file into the document the system picker returned. */
+    private fun saveToPicked(uri: Uri, f: File, name: String) {
+        io.execute {
+            try {
+                writeToUri(uri, f)
+                log("saved via picker: $name (${f.length()}b)")
+                onSaved(name, uri, f)
+            } catch (t: Throwable) {
+                log("picker save failed: ${t.javaClass.simpleName}: ${t.message}")
+                runCatching { f.delete() }
+                toast("Save failed: ${t.message}")
+                main.post { resetUi() }
+            }
+        }
+    }
+
+    /** Truncating write: "wt" so an existing document is replaced, not patched. */
+    private fun writeToUri(uri: Uri, src: File) {
+        val os = try {
+            contentResolver.openOutputStream(uri, "wt")
+        } catch (_: IllegalArgumentException) {
+            contentResolver.openOutputStream(uri, "w")
+        } ?: error("cannot write $uri")
+        os.use { out -> src.inputStream().use { it.copyTo(out) } }
+    }
+
+    private fun uriSize(uri: Uri): Long = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L
+        } ?: 0L
+    } catch (_: Exception) {
+        0L
+    }
 
     private val openDoc =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -210,8 +255,24 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 log("player error: ${error.errorCodeName} ${error.message}")
-                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
-                    player.prepare()
+                if (error.errorCodeName in RECOVERABLE_ERRORS && recoveryAttempts < 2) {
+                    recoveryAttempts++
+                    val uri = currentUri
+                    val pos = player.currentPosition
+                    log("recovering from ${error.errorCodeName} (attempt $recoveryAttempts)")
+                    main.post {
+                        // Drop the GL effect chain, reload, then re-apply it: a
+                        // renderer error otherwise leaves the player dead.
+                        runCatching { player.setVideoEffects(emptyList()) }
+                        if (uri != null) {
+                            player.setMediaItem(MediaItem.fromUri(uri))
+                            player.prepare()
+                            player.seekTo(pos)
+                        } else {
+                            player.prepare()
+                        }
+                        main.post { applyPreviewEffects() }
+                    }
                     return
                 }
                 toast("Cannot play: ${error.errorCodeName}")
@@ -299,11 +360,20 @@ class MainActivity : AppCompatActivity() {
                     .build()
             )
         }
+        if (list.isNotEmpty() && videoW > 0 && videoH > 0) {
+            val (ow, oh) = Clips.outputSize(videoW, videoH, c, edits.normRotation)
+            list.add(
+                androidx.media3.effect.Presentation.createForWidthAndHeight(
+                    ow, oh, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT
+                )
+            )
+        }
         return list
     }
 
     private fun applyPreviewEffects() {
         runCatching { player.setVideoEffects(previewEffectList()) }
+            .onFailure { log("setVideoEffects failed: ${it.javaClass.simpleName}: ${it.message}") }
         player.volume = if (edits.muted) 0f else edits.volumePct.coerceIn(0, 100) / 100f
     }
 
@@ -467,6 +537,7 @@ class MainActivity : AppCompatActivity() {
                 videoH = h
                 currentUri = uri
                 edits = Edits()
+                recoveryAttempts = 0
                 cropEditing = false
                 cropOverlay.visibility = View.GONE
                 cropBar.visibility = View.GONE
@@ -598,6 +669,9 @@ class MainActivity : AppCompatActivity() {
         }
         busy = true
         trimButton.isEnabled = false
+        // Free the decoder/GL pipeline for the export; effects come back in resetUi.
+        player.pause()
+        runCatching { player.setVideoEffects(emptyList()) }
         progress.visibility = ProgressBar.VISIBLE
         progress.isIndeterminate = false
         progress.max = 100
@@ -657,8 +731,7 @@ class MainActivity : AppCompatActivity() {
                         val name = Clips.outputName(base, ext, n)
                         val outUri = DocumentsContract.createDocument(contentResolver, parent, Clips.mimeOf(ext), name)
                         if (outUri != null) {
-                            contentResolver.openOutputStream(outUri)?.use { outCache.inputStream().copyTo(it) }
-                                ?: error("cannot write $outUri")
+                            writeToUri(outUri, outCache)
                             log("saved $name")
                             onSaved(name, outUri, outCache)
                             return
@@ -804,6 +877,7 @@ class MainActivity : AppCompatActivity() {
         progress.isIndeterminate = true
         progress.progress = 0
         Trimmer.onProgress = null
+        applyPreviewEffects()
     }
 
     /** Dialog showing a stack trace; tapping the message copies it. */
@@ -899,5 +973,10 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val NUDGE_US = 100_000L
+        val RECOVERABLE_ERRORS = setOf(
+            "ERROR_CODE_DECODING_RESOURCES_RECLAIMED",
+            "ERROR_CODE_TIMEOUT",
+            "ERROR_CODE_DECODING_FAILED"
+        )
     }
 }
