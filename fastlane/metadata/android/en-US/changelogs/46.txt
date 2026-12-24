@@ -1,0 +1,1 @@
+Initial public release: filmstrip timeline with pinch zoom and hold-to-zoom handles, looping preview, fast and exact cuts, Adjust sheet with mute, volume, rotation and preset or freeform crop, clean _n file naming with overwrite confirmation, and Open/Share for saved clips.

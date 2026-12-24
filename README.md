@@ -34,6 +34,12 @@ Android 7+. No permissions required.
 Download the signed APK from the [Releases](../../releases) page and open it
 on the device. Android 7.0 or newer.
 
+## Screenshots
+
+| Trim timeline | Adjust sheet |
+| --- | --- |
+| ![Trim timeline](docs/screenshots/timeline.jpg) | ![Adjust sheet](docs/screenshots/adjust.jpg) |
+
 ## Build
 
     ./gradlew assembleDebug
@@ -79,6 +85,10 @@ The trim itself runs on Media3 Transformer (`TransformerClipExporter`): the
 "Exact" re-encodes for frame-accurate cuts. That adapter needs real codecs, so
 it is excluded from the unit-coverage measure and exercised on-device. Current
 line coverage: 82%.
+
+## Privacy
+
+VidClipper requests no permissions, has no internet access and collects no data. See [the privacy policy](docs/privacy.html).
 
 ## License
 

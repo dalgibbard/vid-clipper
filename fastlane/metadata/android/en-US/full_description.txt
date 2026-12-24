@@ -1,0 +1,14 @@
+VidClipper is a minimal video trimmer for Android. No library, no editor, no upload - just a cut.
+
+In any file manager, tap a video and pick "Open with" to jump straight to the trimmer.
+
+- Pick a range on the filmstrip timeline. Pinch or drag to zoom, scrub by dragging the strip, long-press a handle to zoom around it, and use the +/- 0.1 s buttons for precise cuts.
+- Preview loops the selection with the trim range applied.
+- Fast mode cuts instantly without re-encoding (start snaps to the nearest keyframe). Exact mode re-encodes for frame-accurate cuts.
+- Adjust opens a sheet for audio (mute and 0-200% volume), rotation (90 degree steps) and crop (1:1, 16:9, 9:16, 4:3 presets or a freeform crop box with its own preview inside the sheet). Apply commits, Cancel discards.
+- Exports save beside the original as originalname_1.mp4 (then _2, _3 and so on), with overwrite confirmation when a name already exists, and Open and Share actions with the real filename.
+- Stateless by design: no accounts, no records, no temp clips kept between sessions.
+
+No permissions are requested. The app has no internet access, no ads, no analytics and no tracking.
+
+Requires Android 7.0 or newer.
