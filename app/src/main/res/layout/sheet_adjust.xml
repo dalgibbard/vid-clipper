@@ -63,7 +63,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="0°" />
+                android:text="@string/rot_0" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnRot90"
@@ -71,7 +71,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="90°" />
+                android:text="@string/rot_90" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnRot180"
@@ -79,7 +79,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="180°" />
+                android:text="@string/rot_180" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnRot270"
@@ -87,7 +87,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="270°" />
+                android:text="@string/rot_270" />
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
         <TextView
@@ -151,28 +151,28 @@
                     style="?attr/materialButtonOutlinedStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="1:1" />
+                    android:text="@string/ratio_1_1" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCrop16x9"
                     style="?attr/materialButtonOutlinedStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="16:9" />
+                    android:text="@string/ratio_16_9" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCrop9x16"
                     style="?attr/materialButtonOutlinedStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="9:16" />
+                    android:text="@string/ratio_9_16" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCrop4x3"
                     style="?attr/materialButtonOutlinedStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="4:3" />
+                    android:text="@string/ratio_4_3" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
         </HorizontalScrollView>
 

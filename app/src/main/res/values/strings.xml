@@ -6,8 +6,6 @@
     <string name="open">Open video</string>
     <string name="play">Play selection</string>
     <string name="pause">Pause</string>
-    <string name="fast">Fast cut (snap start to keyframe). Untick for frame-accurate cut on any frame.</string>
-    <string name="range">%1$s → %2$s  (%3$s)</string>
     <string name="selection">%1$s selected</string>
     <string name="mode_fast">Fast</string>
     <string name="mode_exact">Exact</string>
@@ -33,8 +31,16 @@
     <string name="crop_hint">Drag the corners of the box to crop freely, or pick a preset below.</string>
     <string name="apply">Apply</string>
     <string name="cancel">Cancel</string>
-    <string name="video_size_unknown">Video size unknown</string>
     <string name="overwrite_title">File already exists</string>
     <string name="overwrite_message">Overwrite %1$s? Its current contents will be replaced.</string>
     <string name="overwrite">Overwrite</string>
+    <string name="selection_initial">0.0 s selected</string>
+    <string name="rot_0">0°</string>
+    <string name="rot_90">90°</string>
+    <string name="rot_180">180°</string>
+    <string name="rot_270">270°</string>
+    <string name="ratio_1_1">1:1</string>
+    <string name="ratio_16_9">16:9</string>
+    <string name="ratio_9_16">9:16</string>
+    <string name="ratio_4_3">4:3</string>
 </resources>
