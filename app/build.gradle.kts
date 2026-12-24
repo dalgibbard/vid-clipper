@@ -20,14 +20,14 @@ val canSignRelease = releaseStorePath != null && File(releaseStorePath).isFile
 
 android {
     namespace = "info.fingaz.vidclipper"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "info.fingaz.vidclipper"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 45
-        versionName = "1.0.0"
+        targetSdk = 36
+        versionCode = 46
+        versionName = "1.1.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

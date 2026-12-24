@@ -4,6 +4,10 @@ package info.fingaz.vidclipper
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import android.graphics.Color
 import android.graphics.Typeface
 import android.media.MediaMetadataRetriever
@@ -260,6 +264,21 @@ class MainActivity : AppCompatActivity() {
         installCrashTrap()
         installWatchdog()
         setContentView(R.layout.activity_main)
+        // Edge-to-edge is enforced for targetSdk 35+; keep content clear of system bars.
+        val root = findViewById<View>(R.id.root)
+        val basePad = (16 * resources.displayMetrics.density).toInt()
+        val barTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val i = insets.getInsets(barTypes)
+            v.setPadding(basePad + i.left, basePad + i.top, basePad + i.right, basePad + i.bottom)
+            insets
+        }
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = !night
+            isAppearanceLightNavigationBars = !night
+        }
         playerView = findViewById(R.id.video)
         timeline = findViewById(R.id.timeline)
         fileNameView = findViewById(R.id.fileName)
