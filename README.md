@@ -14,7 +14,9 @@ A minimal Android video trimmer. No library, no editor, no upload - just a cut.
 - "Adjust" opens a sheet for audio (mute, volume 0-200%), rotation (90 degree
   steps) and crop (aspect presets or a freeform crop box dragged on the
   preview). Changes preview live as a draft; Apply commits them, Cancel
-  restores the previous state. Any adjustment needs a re-encode, so Fast is
+  restores the previous state. The Crop section carries its own small
+  looping preview with a draggable crop box, so presets and freeform cropping
+  happen inside the sheet. Any adjustment needs a re-encode, so Fast is
   locked out while one is active.
 - Saves keep clean `_n` names: MediaStore videos get a new entry beside the
   original; when the system picker would auto-rename a collision (`name (2)`)

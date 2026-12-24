@@ -116,4 +116,15 @@ class CropOverlayTest {
         assertTrue(v.performClick())
         assertEquals(40f, v.cropScreenRect().left, 1f)
     }
+    @Test
+    fun dragReportsChangedRect() {
+        val v = view()
+        v.setup(1000, 500, CropRect.FULL, null)
+        var seen: CropRect? = null
+        v.onChanged = { seen = it }
+        v.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, 2f, 2f, 0))
+        v.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, 100f, 50f, 10))
+        v.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, 100f, 50f, 20))
+        assertEquals(0.25f, seen!!.left, 0.03f)
+    }
 }

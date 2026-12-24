@@ -30,6 +30,9 @@ class CropOverlayView @JvmOverloads constructor(
     var rect: CropRect = CropRect.FULL
         private set
 
+    /** Called after a drag changes the crop rectangle. */
+    var onChanged: ((CropRect) -> Unit)? = null
+
     private var dragging = -1
     private var startRect = CropRect.FULL
     private val density = resources.displayMetrics.density
@@ -142,6 +145,7 @@ class CropOverlayView @JvmOverloads constructor(
                 if (dragging >= 0) {
                     val (nx, ny) = norm(event.x, event.y)
                     rect = startRect.dragCorner(dragging, nx, ny, aspectRatio, videoW, videoH)
+                    onChanged?.invoke(rect)
                     invalidate()
                 }
             }

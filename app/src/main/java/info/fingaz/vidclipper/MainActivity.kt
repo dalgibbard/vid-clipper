@@ -61,8 +61,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var modeHint: TextView
     private lateinit var adjustButton: MaterialButton
     private lateinit var adjustSummary: TextView
-    private lateinit var cropOverlay: CropOverlayView
-    private lateinit var cropBar: View
+    private var sheetPlayer: ExoPlayer? = null
+    private var sheetPlayerView: PlayerView? = null
 
     private var durationMs = 0
     private var videoW = 0
@@ -80,7 +80,6 @@ class MainActivity : AppCompatActivity() {
     /** Current audio/video adjustments (never persisted between sessions). */
     internal var edits = Edits()
     private var draft = Edits()
-    private var cropEditing = false
 
     @Volatile
     private var alive = true
@@ -271,8 +270,6 @@ class MainActivity : AppCompatActivity() {
         modeHint = findViewById(R.id.modeHint)
         adjustButton = findViewById(R.id.adjust)
         adjustSummary = findViewById(R.id.adjustSummary)
-        cropOverlay = findViewById(R.id.cropOverlay)
-        cropBar = findViewById(R.id.cropBar)
 
         playbackBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
@@ -346,8 +343,6 @@ class MainActivity : AppCompatActivity() {
         trimButton.setOnClickListener { startTrim() }
         findViewById<Button>(R.id.about).setOnClickListener { showAbout() }
         adjustButton.setOnClickListener { showAdjustSheet() }
-        findViewById<Button>(R.id.cropCancel).setOnClickListener { cancelCropEdit() }
-        findViewById<Button>(R.id.cropApply).setOnClickListener { applyCropEdit() }
         findViewById<Button>(R.id.btnStartMinus).setOnClickListener { nudge(start = true, deltaUs = -NUDGE_US) }
         findViewById<Button>(R.id.btnStartPlus).setOnClickListener { nudge(start = true, deltaUs = NUDGE_US) }
         findViewById<Button>(R.id.btnEndMinus).setOnClickListener { nudge(start = false, deltaUs = -NUDGE_US) }
@@ -402,7 +397,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun previewEffectList(e: Edits = edits): List<androidx.media3.common.Effect> {
-        if (cropEditing) return emptyList()
         val list = ArrayList<androidx.media3.common.Effect>()
         val c = e.crop
         if (c.isCropped) {
@@ -466,9 +460,10 @@ class MainActivity : AppCompatActivity() {
         val volBar = v.findViewById<SeekBar>(R.id.volumeBar)
         val rotToggle = v.findViewById<MaterialButtonToggleGroup>(R.id.rotToggle)
         val cropToggle = v.findViewById<MaterialButtonToggleGroup>(R.id.cropToggle)
-        val cropCustom = v.findViewById<MaterialButton>(R.id.cropCustom)
         val cancel = v.findViewById<MaterialButton>(R.id.sheetCancel)
         val apply = v.findViewById<MaterialButton>(R.id.sheetApply)
+        val preview = v.findViewById<PlayerView>(R.id.sheetVideo)
+        val overlay = v.findViewById<CropOverlayView>(R.id.sheetCrop)
 
         mute.isChecked = draft.muted
         volBar.progress = draft.volumePct
@@ -483,16 +478,20 @@ class MainActivity : AppCompatActivity() {
             }
         )
         cropToggle.isSelectionRequired = false
-        when (draft.cropPreset) {
-            CropPresets.R1x1 -> cropToggle.check(R.id.btnCrop1x1)
-            CropPresets.R16x9 -> cropToggle.check(R.id.btnCrop16x9)
-            CropPresets.R9x16 -> cropToggle.check(R.id.btnCrop9x16)
-            CropPresets.R4x3 -> cropToggle.check(R.id.btnCrop4x3)
-            CropPresets.NONE -> cropToggle.check(R.id.btnCropNone)
-            else -> cropToggle.clearChecked()
+        fun syncCropChips(preset: String) {
+            when (preset) {
+                CropPresets.R1x1 -> cropToggle.check(R.id.btnCrop1x1)
+                CropPresets.R16x9 -> cropToggle.check(R.id.btnCrop16x9)
+                CropPresets.R9x16 -> cropToggle.check(R.id.btnCrop9x16)
+                CropPresets.R4x3 -> cropToggle.check(R.id.btnCrop4x3)
+                CropPresets.NONE -> cropToggle.check(R.id.btnCropNone)
+                else -> cropToggle.clearChecked()
+            }
         }
+        syncCropChips(draft.cropPreset)
+        overlay.setup(videoW, videoH, draft.crop, CropPresets.aspectOf(draft.cropPreset))
+        bindSheetPreview(preview)
 
-        var goCrop = false
         var committed = false
 
         fun previewDraft() = applyPreviewEffects(draft)
@@ -533,15 +532,23 @@ class MainActivity : AppCompatActivity() {
                 R.id.btnCrop4x3 -> CropPresets.R4x3
                 else -> CropPresets.NONE
             }
-            draft = draft.copy(
-                crop = CropPresets.forPreset(preset, videoW, videoH),
-                cropPreset = preset
-            )
+            val rect = CropPresets.forPreset(preset, videoW, videoH)
+            draft = draft.copy(crop = rect, cropPreset = preset)
+            overlay.setup(videoW, videoH, rect, CropPresets.aspectOf(preset))
             previewDraft()
         }
-        cropCustom.setOnClickListener {
-            goCrop = true
-            sheet.dismiss()
+        overlay.onChanged = { r ->
+            val aspect = overlay.aspectRatio
+            val preset = when {
+                !r.isCropped -> CropPresets.NONE
+                aspect != null && draft.cropPreset != CropPresets.NONE &&
+                    draft.cropPreset != CropPresets.CUSTOM -> draft.cropPreset
+                else -> CropPresets.CUSTOM
+            }
+            draft = draft.copy(crop = r, cropPreset = preset)
+            if (preset == CropPresets.CUSTOM) cropToggle.clearChecked()
+            else if (preset == CropPresets.NONE) cropToggle.check(R.id.btnCropNone)
+            previewDraft()
         }
         cancel.setOnClickListener { sheet.dismiss() }
         apply.setOnClickListener {
@@ -551,54 +558,42 @@ class MainActivity : AppCompatActivity() {
             updateAdjustUi()
         }
         sheet.setOnDismissListener {
-            if (goCrop) {
-                startCropEdit()
-            } else if (!committed) {
-                applyPreviewEffects(edits)
-            }
+            releaseSheetPreview()
+            if (!committed) applyPreviewEffects(edits)
         }
         sheet.show()
     }
 
-    private fun startCropEdit() {
-        if (videoW <= 0 || videoH <= 0) {
-            toast(getString(R.string.video_size_unknown))
-            return
-        }
-        cropEditing = true
-        cropOverlay.setup(videoW, videoH, draft.crop, CropPresets.aspectOf(draft.cropPreset))
-        cropOverlay.visibility = View.VISIBLE
-        cropBar.visibility = View.VISIBLE
-        trimButton.visibility = View.GONE
-        applyPreviewEffects()
-    }
-
-    /** Commits the crop box into the draft and returns to the adjust sheet. */
-    private fun applyCropEdit() {
-        val r = cropOverlay.rect
-        val aspect = cropOverlay.aspectRatio
-        draft = draft.copy(
-            crop = r,
-            cropPreset = when {
-                !r.isCropped -> CropPresets.NONE
-                aspect != null && draft.cropPreset != CropPresets.NONE -> draft.cropPreset
-                else -> CropPresets.CUSTOM
-            }
+    /** Small muted looping preview of the selection inside the adjust sheet. */
+    private fun bindSheetPreview(pv: PlayerView) {
+        releaseSheetPreview()
+        val uri = currentUri ?: return
+        val p = ExoPlayer.Builder(this).build()
+        p.volume = 0f
+        p.repeatMode = Player.REPEAT_MODE_ONE
+        p.setMediaItem(
+            MediaItem.Builder()
+                .setUri(uri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(startMs())
+                        .setEndPositionMs(endMs())
+                        .build()
+                )
+                .build()
         )
-        endCropEdit()
-        showAdjustSheet(resetDraft = false)
+        pv.player = p
+        sheetPlayer = p
+        sheetPlayerView = pv
+        p.prepare()
+        p.playWhenReady = true
     }
 
-    private fun cancelCropEdit() {
-        endCropEdit()
-        showAdjustSheet(resetDraft = false)
-    }
-
-    private fun endCropEdit() {
-        cropEditing = false
-        cropOverlay.visibility = View.GONE
-        cropBar.visibility = View.GONE
-        trimButton.visibility = View.VISIBLE
+    private fun releaseSheetPreview() {
+        sheetPlayerView?.player = null
+        sheetPlayerView = null
+        sheetPlayer?.let { runCatching { it.release() } }
+        sheetPlayer = null
     }
 
     private fun showEmptyState() {
@@ -639,10 +634,8 @@ class MainActivity : AppCompatActivity() {
                 videoH = h
                 currentUri = uri
                 edits = Edits()
+                draft = edits
                 recoveryAttempts = 0
-                cropEditing = false
-                cropOverlay.visibility = View.GONE
-                cropBar.visibility = View.GONE
                 trimButton.visibility = View.VISIBLE
                 fileNameView.text = name
                 showControls()
@@ -1168,6 +1161,7 @@ class MainActivity : AppCompatActivity() {
         main.removeCallbacks(previewRefresh)
         thumbRun?.let { main.removeCallbacks(it) }
         runCatching { pendingOut?.delete() }
+        releaseSheetPreview()
         io.shutdownNow()
         thumbIo.shutdownNow()
         player.release()

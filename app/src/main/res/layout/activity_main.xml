@@ -22,12 +22,6 @@
             app:surface_type="texture_view"
             app:use_controller="false" />
 
-        <info.fingaz.vidclipper.CropOverlayView
-            android:id="@+id/cropOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:visibility="gone" />
-
         <LinearLayout
             android:id="@+id/emptyState"
             android:layout_width="match_parent"
@@ -250,31 +244,6 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
                 android:text="@string/about" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/cropBar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="6dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/cropCancel"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/cancel" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/cropApply"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="@string/apply" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton

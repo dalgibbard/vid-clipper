@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.SeekBar
@@ -481,7 +482,7 @@ class MainActivityTest {
     }
 
     @Test
-    fun cropEditModeAppliesAndCancels() {
+    fun sheetCropOverlayEditsDraftAndApplies() {
         val file = File.createTempFile("crop", ".mp4")
         val c = Robolectric.buildActivity(
             MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.fromFile(file))
@@ -490,42 +491,32 @@ class MainActivityTest {
         val name = act.findViewById<TextView>(R.id.fileName)
         waitFor { !name.text.isNullOrEmpty() }
         setDuration(act, 2000)
-
         MainActivity::class.java.getDeclaredField("videoW").apply { isAccessible = true }.setInt(act, 1000)
         MainActivity::class.java.getDeclaredField("videoH").apply { isAccessible = true }.setInt(act, 500)
-        val cls = MainActivity::class.java
-        val start = cls.getDeclaredMethod("startCropEdit").apply { isAccessible = true }
 
-        start.invoke(act)
-        val overlay = act.findViewById<CropOverlayView>(R.id.cropOverlay)
-        assertEquals(View.VISIBLE, overlay.visibility)
-        assertEquals(View.VISIBLE, act.findViewById<View>(R.id.cropBar).visibility)
-        assertEquals(View.GONE, act.findViewById<Button>(R.id.trim).visibility)
+        act.findViewById<Button>(R.id.adjust).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val dlg = ShadowDialog.getLatestDialog()!!
+        val overlay = dlg.findViewById<CropOverlayView>(R.id.sheetCrop)!!
+        overlay.measure(
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY)
+        )
+        overlay.layout(0, 0, 400, 200)
 
-        overlay.setup(1000, 500, CropRect(0.2f, 0.1f, 0.8f, 0.9f), null)
-        act.findViewById<Button>(R.id.cropApply).performClick()
+        // drag the top-left handle to a quarter in
+        overlay.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 2f, 2f, 0))
+        overlay.dispatchTouchEvent(MotionEvent.obtain(0, 10, MotionEvent.ACTION_MOVE, 100f, 50f, 0))
+        overlay.dispatchTouchEvent(MotionEvent.obtain(0, 20, MotionEvent.ACTION_UP, 100f, 50f, 0))
+        // still draft only
+        assertFalse(act.edits.hasEffects)
+        dlg.findViewById<Button>(R.id.sheetApply)!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        // still in the draft: the adjust sheet comes back for confirmation
-        assertEquals(0f, act.edits.crop.left, 0.001f)
-        val sheet = ShadowDialog.getLatestDialog()
-        assertNotNull(sheet)
-        sheet!!.findViewById<Button>(R.id.sheetApply)!!.performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(0.2f, act.edits.crop.left, 0.001f)
+        assertEquals(0.25f, act.edits.crop.left, 0.03f)
+        assertEquals(0.25f, act.edits.crop.top, 0.03f)
         assertEquals("custom", act.edits.cropPreset)
-        assertEquals(View.GONE, overlay.visibility)
-        assertEquals(View.VISIBLE, act.findViewById<Button>(R.id.trim).visibility)
+        assertTrue(act.edits.hasEffects)
         assertTrue(act.findViewById<TextView>(R.id.adjustSummary).text.contains("Crop"))
-
-        // Enter again, change the draft, then cancel: the applied crop stays
-        start.invoke(act)
-        overlay.setup(1000, 500, CropRect(0f, 0f, 0.5f, 0.5f), null)
-        act.findViewById<Button>(R.id.cropCancel).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        ShadowDialog.getLatestDialog()?.findViewById<Button>(R.id.sheetCancel)?.performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(0.2f, act.edits.crop.left, 0.001f)
-        assertEquals(View.GONE, overlay.visibility)
         c.destroy()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -624,9 +615,7 @@ class MainActivityTest {
         @Suppress("UNCHECKED_CAST")
         val effects = listM.invoke(act, act.edits) as List<Any>
         assertEquals(3, effects.size) // Crop, ScaleAndRotate, Presentation
-        MainActivity::class.java.getDeclaredField("cropEditing")
-            .apply { isAccessible = true }.setBoolean(act, true)
-        assertTrue((listM.invoke(act, act.edits) as List<Any>).isEmpty())
+        assertEquals(0, (listM.invoke(act, Edits()) as List<Any>).size)
         c.destroy()
     }
 
