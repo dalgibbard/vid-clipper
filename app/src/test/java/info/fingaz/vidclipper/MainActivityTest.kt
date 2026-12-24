@@ -744,6 +744,9 @@ class MainActivityTest {
         val stop = MainActivity::class.java.getDeclaredField("stopAtEnd")
             .apply { isAccessible = true }.get(act) as Runnable
         stop.run()
+        val refresh = MainActivity::class.java.getDeclaredField("previewRefresh")
+            .apply { isAccessible = true }.get(act) as Runnable
+        refresh.run()
         c.destroy()
         shadowOf(Looper.getMainLooper()).idle()
     }

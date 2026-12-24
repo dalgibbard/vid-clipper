@@ -431,6 +431,24 @@ class MainActivity : AppCompatActivity() {
         runCatching { player.setVideoEffects(previewEffectList(e)) }
             .onFailure { log("setVideoEffects failed: ${it.javaClass.simpleName}: ${it.message}") }
         player.volume = if (e.muted) 0f else e.volumePct.coerceIn(0, 100) / 100f
+        // A paused player keeps showing the already-decoded frame; re-seek so
+        // the new effect chain is rendered now rather than on next play.
+        main.removeCallbacks(previewRefresh)
+        main.postDelayed(previewRefresh, 120)
+    }
+
+    private var refreshSign = 1L
+
+    /** Re-seeks the paused player so the current frame goes through the new effects. */
+    private val previewRefresh = object : Runnable {
+        override fun run() {
+            if (!alive || player.isPlaying || currentUri == null) return
+            if (player.playbackState == Player.STATE_IDLE) return
+            val pos = player.currentPosition.coerceAtLeast(0)
+            refreshSign = -refreshSign
+            val upper = if (durationMs > 0) durationMs.toLong() else pos
+            player.seekTo((pos + refreshSign).coerceIn(0L, upper))
+        }
     }
 
     /**
@@ -1147,6 +1165,7 @@ class MainActivity : AppCompatActivity() {
         main.removeCallbacks(hb)
         main.removeCallbacks(stopAtEnd)
         main.removeCallbacks(playbackPoll)
+        main.removeCallbacks(previewRefresh)
         thumbRun?.let { main.removeCallbacks(it) }
         runCatching { pendingOut?.delete() }
         io.shutdownNow()
