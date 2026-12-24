@@ -49,12 +49,12 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk \
             "vidclipper-pr-${{ inputs.pr }}-debug.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vidclipper-pr-${{ inputs.pr }}
           path: vidclipper-pr-${{ inputs.pr }}-debug.apk
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-pr-${{ inputs.pr }}
           path: app/build/reports/jacoco/jacocoTestReport/html

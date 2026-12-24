@@ -61,11 +61,11 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vidclipper-release-${{ steps.version.outputs.version }}
           path: ${{ steps.version.outputs.apk }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-release
           path: app/build/reports/jacoco/jacocoTestReport/html
