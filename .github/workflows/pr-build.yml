@@ -27,7 +27,7 @@ jobs:
             echo "pr input must be a PR number" >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/pull/${{ inputs.pr }}/head
       - uses: actions/setup-java@v4
