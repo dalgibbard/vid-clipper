@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -24,6 +25,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.VideoSize
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -292,6 +294,9 @@ class MainActivity : AppCompatActivity() {
 
         player = buildPlayer()
         playerView.player = player
+        (playerView.videoSurfaceView as? TextureView)?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyPreviewTransform()
+        }
 
         modeToggle.addOnButtonCheckedListener { _, _, checked ->
             if (checked) updateModeHint()
@@ -322,6 +327,16 @@ class MainActivity : AppCompatActivity() {
     private fun buildPlayer(): ExoPlayer {
         val p = ExoPlayer.Builder(this).build()
         p.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0 &&
+                    (videoW <= 0 || videoH <= 0)
+                ) {
+                    videoW = videoSize.width
+                    videoH = videoSize.height
+                    applyPreviewEffects()
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playButton.setText(if (isPlaying) R.string.pause else R.string.play)
                 if (isPlaying) {
@@ -345,7 +360,6 @@ class MainActivity : AppCompatActivity() {
                     main.post {
                         // Drop the GL effect chain, reload, then re-apply it: a
                         // renderer error otherwise leaves the player dead.
-                        runCatching { player.setVideoEffects(emptyList()) }
                         if (uri != null) {
                             player.setMediaItem(MediaItem.fromUri(uri))
                             player.prepare()
@@ -381,7 +395,6 @@ class MainActivity : AppCompatActivity() {
         }
         player.setMediaItem(MediaItem.fromUri(uri))
         applyPreviewEffects()
-        main.removeCallbacks(previewRefresh)
         player.prepare()
         player.seekTo(startMs())
     }
@@ -425,53 +438,18 @@ class MainActivity : AppCompatActivity() {
         applyPreviewEffects()
     }
 
-    private fun previewEffectList(e: Edits = edits): List<androidx.media3.common.Effect> {
-        val list = ArrayList<androidx.media3.common.Effect>()
-        val c = e.crop
-        if (c.isCropped) {
-            val n = c.ndc()
-            list.add(androidx.media3.effect.Crop(n[0], n[1], n[2], n[3]))
-        }
-        if (e.normRotation != 0) {
-            list.add(
-                androidx.media3.effect.ScaleAndRotateTransformation.Builder()
-                    .setRotationDegrees(e.normRotation.toFloat())
-                    .build()
-            )
-        }
-        if (list.isNotEmpty() && videoW > 0 && videoH > 0) {
-            val (ow, oh) = Clips.outputSize(videoW, videoH, c, e.normRotation)
-            list.add(
-                androidx.media3.effect.Presentation.createForWidthAndHeight(
-                    ow, oh, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT
-                )
-            )
-        }
-        return list
-    }
-
     private fun applyPreviewEffects(e: Edits = edits) {
-        runCatching { player.setVideoEffects(previewEffectList(e)) }
-            .onFailure { log("setVideoEffects failed: ${it.javaClass.simpleName}: ${it.message}") }
         player.volume = if (e.muted) 0f else e.volumePct.coerceIn(0, 100) / 100f
-        // A paused player keeps showing the already-decoded frame; re-seek so
-        // the new effect chain is rendered now rather than on next play.
-        main.removeCallbacks(previewRefresh)
-        main.postDelayed(previewRefresh, 120)
+        applyPreviewTransform(e)
     }
 
-    private var refreshSign = 1L
-
-    /** Re-seeks the paused player so the current frame goes through the new effects. */
-    private val previewRefresh = object : Runnable {
-        override fun run() {
-            if (!alive || player.isPlaying || currentUri == null) return
-            if (player.playbackState == Player.STATE_IDLE) return
-            val pos = player.currentPosition.coerceAtLeast(0)
-            refreshSign = -refreshSign
-            val upper = if (durationMs > 0) durationMs.toLong() else pos
-            player.seekTo((pos + refreshSign).coerceIn(0L, upper))
-        }
+    /** Applies crop + rotation to the TextureView so it holds while playing. */
+    private fun applyPreviewTransform(e: Edits = edits) {
+        val tv = playerView.videoSurfaceView as? TextureView ?: return
+        val m = PreviewTransform.matrix(
+            tv.width, tv.height, videoW, videoH, e.crop, e.normRotation
+        )
+        tv.setTransform(m)
     }
 
     /**
@@ -793,9 +771,8 @@ class MainActivity : AppCompatActivity() {
         }
         busy = true
         trimButton.isEnabled = false
-        // Free the decoder/GL pipeline for the export; effects come back in resetUi.
+        // Free the decoder for the export.
         player.pause()
-        runCatching { player.setVideoEffects(emptyList()) }
         progress.visibility = ProgressBar.VISIBLE
         progress.isIndeterminate = false
         progress.max = 100
@@ -1188,7 +1165,6 @@ class MainActivity : AppCompatActivity() {
         main.removeCallbacks(hb)
         main.removeCallbacks(stopAtEnd)
         main.removeCallbacks(playbackPoll)
-        main.removeCallbacks(previewRefresh)
         thumbRun?.let { main.removeCallbacks(it) }
         runCatching { pendingOut?.delete() }
         releaseSheetPreview()

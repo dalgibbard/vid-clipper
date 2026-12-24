@@ -604,18 +604,12 @@ class MainActivityTest {
     }
 
     @Test
-    fun previewEffectsCoverCropRotationAndPauseWhileEditing() {
+    fun applyPreviewTransformHandlesMissingLayout() {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val act = c.get()
-        MainActivity::class.java.getDeclaredField("videoW").apply { isAccessible = true }.setInt(act, 1000)
-        MainActivity::class.java.getDeclaredField("videoH").apply { isAccessible = true }.setInt(act, 500)
         act.edits = Edits(rotation = 90, crop = CropRect(0f, 0f, 0.5f, 0.5f), cropPreset = "custom")
-        val listM = MainActivity::class.java.getDeclaredMethod("previewEffectList", Edits::class.java)
-            .apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        val effects = listM.invoke(act, act.edits) as List<Any>
-        assertEquals(3, effects.size) // Crop, ScaleAndRotate, Presentation
-        assertEquals(0, (listM.invoke(act, Edits()) as List<Any>).size)
+        MainActivity::class.java.getDeclaredMethod("applyPreviewTransform", Edits::class.java)
+            .apply { isAccessible = true }.invoke(act, act.edits)
         c.destroy()
     }
 
@@ -733,9 +727,6 @@ class MainActivityTest {
         val stop = MainActivity::class.java.getDeclaredField("stopAtEnd")
             .apply { isAccessible = true }.get(act) as Runnable
         stop.run()
-        val refresh = MainActivity::class.java.getDeclaredField("previewRefresh")
-            .apply { isAccessible = true }.get(act) as Runnable
-        refresh.run()
         c.destroy()
         shadowOf(Looper.getMainLooper()).idle()
     }
