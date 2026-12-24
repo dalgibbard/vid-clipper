@@ -197,7 +197,7 @@ class MainActivityTest {
 
         val toggle = modeToggle(act)
         val trim = act.findViewById<Button>(R.id.trim)
-        act.trimmer = { _, _, _, _, _, _, _ -> throw IllegalStateException("boom") }
+        act.trimmer = { _, _, _, _, _, _, _, _ -> throw IllegalStateException("boom") }
 
         toggle.check(R.id.btnFast)
         trim.performClick()
@@ -227,7 +227,7 @@ class MainActivityTest {
         setDuration(act, 2000)
 
         val calls = mutableListOf<String>()
-        act.trimmer = { _, _, out, s, e, ext, fast ->
+        act.trimmer = { _, _, out, s, e, ext, fast, _ ->
             calls += "$s-$e-$ext-$fast"
             out.writeBytes("out:${s}-${e}-${ext}-${fast}".toByteArray())
         }
@@ -272,7 +272,7 @@ class MainActivityTest {
         assertEquals("clip.mp4", name.text.toString())
 
         setDuration(act, 2000)
-        act.trimmer = { _, _, out, _, _, _, _ -> out.writeBytes("trimmed".toByteArray()) }
+        act.trimmer = { _, _, out, _, _, _, _, _ -> out.writeBytes("trimmed".toByteArray()) }
 
         val trim = act.findViewById<Button>(R.id.trim)
         trim.performClick()
@@ -294,7 +294,7 @@ class MainActivityTest {
         ).setup()
         val act = c.get()
         setDuration(act, 2000)
-        act.trimmer = { _, _, out, _, _, _, _ -> out.writeBytes("x".toByteArray()) }
+        act.trimmer = { _, _, out, _, _, _, _, _ -> out.writeBytes("x".toByteArray()) }
 
         act.findViewById<Button>(R.id.trim).performClick()
         waitFor { shadowOf(act).peekNextStartedActivityForResult() != null }
@@ -430,13 +430,129 @@ class MainActivityTest {
     }
 
     @Test
+    fun adjustmentsLockExactShowSummaryAndReachTrimmer() {
+        val dir = File.createTempFile("vid", "").let { it.delete(); it.mkdirs(); it }
+        val src = File(dir, "clip.mp4").apply { writeBytes("src".toByteArray()) }
+        val c = Robolectric.buildActivity(
+            MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.fromFile(src))
+        ).setup()
+        val act = c.get()
+        val name = act.findViewById<TextView>(R.id.fileName)
+        waitFor { !name.text.isNullOrEmpty() }
+        setDuration(act, 2000)
+
+        act.edits = Edits(
+            muted = true, rotation = 90,
+            crop = CropPresets.forPreset("1:1", 1000, 500), cropPreset = "1:1"
+        )
+        val update = MainActivity::class.java.getDeclaredMethod("updateAdjustUi")
+            .apply { isAccessible = true }
+        update.invoke(act)
+
+        assertEquals("Mute · 90° · 1:1", act.findViewById<TextView>(R.id.adjustSummary).text.toString())
+        assertFalse(act.findViewById<Button>(R.id.btnFast).isEnabled)
+        assertEquals(R.id.btnExact, modeToggle(act).checkedButtonId)
+        assertEquals(
+            act.getString(R.string.mode_hint_locked),
+            act.findViewById<TextView>(R.id.modeHint).text.toString()
+        )
+
+        var gotFast: Boolean? = null
+        var gotEdits: Edits? = null
+        act.trimmer = { _, _, out, _, _, _, fast, ed ->
+            gotFast = fast
+            gotEdits = ed
+            out.writeBytes("x".toByteArray())
+        }
+        val trim = act.findViewById<Button>(R.id.trim)
+        trim.performClick()
+        waitFor { gotFast != null && File(dir, "clip_1.mp4").exists() && trim.isEnabled }
+        assertFalse(gotFast!!)
+        assertEquals(act.edits, gotEdits)
+
+        act.edits = Edits()
+        update.invoke(act)
+        assertTrue(act.findViewById<Button>(R.id.btnFast).isEnabled)
+        assertEquals("No adjustments", act.findViewById<TextView>(R.id.adjustSummary).text.toString())
+        c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun cropEditModeAppliesAndCancels() {
+        val file = File.createTempFile("crop", ".mp4")
+        val c = Robolectric.buildActivity(
+            MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.fromFile(file))
+        ).setup()
+        val act = c.get()
+        val name = act.findViewById<TextView>(R.id.fileName)
+        waitFor { !name.text.isNullOrEmpty() }
+        setDuration(act, 2000)
+
+        MainActivity::class.java.getDeclaredField("videoW").apply { isAccessible = true }.setInt(act, 1000)
+        MainActivity::class.java.getDeclaredField("videoH").apply { isAccessible = true }.setInt(act, 500)
+        val cls = MainActivity::class.java
+        val start = cls.getDeclaredMethod("startCropEdit").apply { isAccessible = true }
+
+        start.invoke(act)
+        val overlay = act.findViewById<CropOverlayView>(R.id.cropOverlay)
+        assertEquals(View.VISIBLE, overlay.visibility)
+        assertEquals(View.VISIBLE, act.findViewById<View>(R.id.cropBar).visibility)
+        assertEquals(View.GONE, act.findViewById<Button>(R.id.trim).visibility)
+
+        overlay.setup(1000, 500, CropRect(0.2f, 0.1f, 0.8f, 0.9f), null)
+        act.findViewById<Button>(R.id.cropApply).performClick()
+        assertEquals(0.2f, act.edits.crop.left, 0.001f)
+        assertEquals("custom", act.edits.cropPreset)
+        assertEquals(View.GONE, overlay.visibility)
+        assertEquals(View.VISIBLE, act.findViewById<Button>(R.id.trim).visibility)
+        assertTrue(act.findViewById<TextView>(R.id.adjustSummary).text.contains("Crop"))
+
+        // Enter again, change the draft, then cancel: the applied crop stays
+        start.invoke(act)
+        overlay.setup(1000, 500, CropRect(0f, 0f, 0.5f, 0.5f), null)
+        act.findViewById<Button>(R.id.cropCancel).performClick()
+        assertEquals(0.2f, act.edits.crop.left, 0.001f)
+        assertEquals(View.GONE, overlay.visibility)
+        c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun adjustSheetOpensWithControls() {
+        val file = File.createTempFile("sheet", ".mp4")
+        val c = Robolectric.buildActivity(
+            MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.fromFile(file))
+        ).setup()
+        val act = c.get()
+        val name = act.findViewById<TextView>(R.id.fileName)
+        waitFor { !name.text.isNullOrEmpty() }
+        setDuration(act, 2000)
+        act.findViewById<Button>(R.id.adjust).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val dlg = ShadowDialog.getLatestDialog()
+        assertNotNull(dlg)
+        dlg?.findViewById<android.widget.SeekBar>(R.id.volumeBar)?.let { bar ->
+            val f = android.widget.SeekBar::class.java.getDeclaredField("mOnSeekBarChangeListener")
+                .apply { isAccessible = true }
+            val l = f.get(bar) as android.widget.SeekBar.OnSeekBarChangeListener
+            l.onProgressChanged(bar, 150, true)
+            assertEquals(150, act.edits.volumePct)
+            assertTrue(act.edits.hasEffects)
+        }
+        dlg?.dismiss()
+        c.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
     fun defaultTrimmerRoutesByFastFlag() {
         val calls = mutableListOf<Boolean>()
         val prev = Trimmer.exporter
         Trimmer.exporter = object : ClipExporter {
             override fun export(
                 ctx: Context, uri: Uri, out: File, startUs: Long, endUs: Long,
-                fast: Boolean, onProgress: (Int) -> Unit
+                fast: Boolean, edits: Edits, onProgress: (Int) -> Unit
             ) {
                 calls += fast
             }
@@ -446,8 +562,8 @@ class MainActivityTest {
             val act = c.get()
             val file = File(act.cacheDir, "o.mp4")
             val uri = Uri.parse("file:///tmp/x.mp4")
-            act.trimmer(act, uri, file, 0, 1_000, "mp4", true)
-            act.trimmer(act, uri, file, 0, 1_000, "mp4", false)
+            act.trimmer(act, uri, file, 0, 1_000, "mp4", true, Edits())
+            act.trimmer(act, uri, file, 0, 1_000, "mp4", false, Edits())
             assertEquals(listOf(true, false), calls)
             c.destroy()
         } finally {

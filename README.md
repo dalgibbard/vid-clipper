@@ -11,6 +11,10 @@ A minimal Android video trimmer. No library, no editor, no upload - just a cut.
   collision) and offers Open / Share.
 - "Fast" mode transmuxes (instant, lossless, snaps start to the nearest
   keyframe). "Exact" re-encodes for frame-accurate cuts.
+- "Adjust" opens a sheet for audio (mute, volume 0-200%), rotation (90 degree
+  steps) and crop (aspect presets or a freeform crop box dragged on the
+  preview). Any adjustment needs a re-encode, so Fast is locked out while one
+  is active; the preview shows rotation, crop and muted audio live.
 - Keeps no data between sessions: temp clips, logs and crash notes are
   purged on start and exit.
 
@@ -29,8 +33,10 @@ CI builds the same APK on every push (Actions artifact `vidclipper-debug`).
     ./gradlew testDebugUnitTest jacocoTestReport
 
 JUnit + Robolectric tests cover the naming/selection helpers (`Clips`), the
-timeline maths and view gestures (`TimelineState`, `TimelineView`), thumbnails
-(`Thumbs`) and the activity flow (intents, nudges, mode toggle, trim, save
+timeline maths and view gestures (`TimelineState`, `TimelineView`), crop math
+and adjustments (`Edits`, `CropRect`, `CropOverlayView`), audio gain
+(`GainAudioProcessor`), thumbnails (`Thumbs`) and the activity flow (intents,
+nudges, mode toggle, adjust locking Fast, crop edit/apply/cancel, trim, save
 beside the original for file:// and content:// URIs, save-picker fallback,
 session cleanup, watchdog). HTML report at
 `app/build/reports/jacoco/jacocoTestReport/html/index.html`.
@@ -39,4 +45,4 @@ The trim itself runs on Media3 Transformer (`TransformerClipExporter`): the
 "Fast" path uses Transformer's trim optimisation (transmux, keyframe aligned),
 "Exact" re-encodes for frame-accurate cuts. That adapter needs real codecs, so
 it is excluded from the unit-coverage measure and exercised on-device. Current
-line coverage: 82%.
+line coverage: 86%.

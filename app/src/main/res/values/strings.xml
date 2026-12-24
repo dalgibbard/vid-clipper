@@ -21,4 +21,17 @@
     <string name="saved">Saved %1$s</string>
     <string name="share">Share</string>
     <string name="open_action">Open</string>
+    <string name="adjust">Adjust</string>
+    <string name="no_adjustments">No adjustments</string>
+    <string name="mode_hint_locked">Adjustments need a re-encode, so Exact is used.</string>
+    <string name="audio">Audio</string>
+    <string name="mute">Mute</string>
+    <string name="volume_label">Volume: %1$d%%</string>
+    <string name="rotation">Rotation</string>
+    <string name="crop">Crop</string>
+    <string name="crop_none">None</string>
+    <string name="custom_crop">Custom crop…</string>
+    <string name="apply_crop">Apply crop</string>
+    <string name="cancel">Cancel</string>
+    <string name="video_size_unknown">Video size unknown</string>
 </resources>

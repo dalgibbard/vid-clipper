@@ -27,6 +27,7 @@ class TrimmerTest {
             startUs: Long,
             endUs: Long,
             fast: Boolean,
+            edits: Edits,
             onProgress: (Int) -> Unit
         ) {
             this.fast = fast

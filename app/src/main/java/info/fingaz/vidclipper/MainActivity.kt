@@ -27,7 +27,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import java.io.File
 import java.io.PrintWriter
@@ -56,8 +59,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playbackBar: SeekBar
     private lateinit var modeToggle: MaterialButtonToggleGroup
     private lateinit var modeHint: TextView
+    private lateinit var adjustButton: MaterialButton
+    private lateinit var adjustSummary: TextView
+    private lateinit var cropOverlay: CropOverlayView
+    private lateinit var cropBar: View
 
     private var durationMs = 0
+    private var videoW = 0
+    private var videoH = 0
     private var busy = false
     private var pendingOut: File? = null
     private var pendingName: String? = null
@@ -67,13 +76,18 @@ class MainActivity : AppCompatActivity() {
     private var lastPreviewSeek = 0L
     private var thumbRun: Runnable? = null
 
+    /** Current audio/video adjustments (never persisted between sessions). */
+    internal var edits = Edits()
+    private var cropEditing = false
+
     @Volatile
     private var alive = true
 
     /** Trim implementation; tests replace this to avoid touching real codecs. */
-    internal var trimmer: (Context, Uri, File, Long, Long, String, Boolean) -> Unit =
-        { ctx, uri, out, s, e, ext, fast ->
-            if (fast) Trimmer.fastCut(ctx, uri, out, s, e, ext) else Trimmer.reencode(ctx, uri, out, s, e, ext)
+    internal var trimmer: (Context, Uri, File, Long, Long, String, Boolean, Edits) -> Unit =
+        { ctx, uri, out, s, e, ext, fast, edits ->
+            if (fast) Trimmer.fastCut(ctx, uri, out, s, e, ext, edits)
+            else Trimmer.reencode(ctx, uri, out, s, e, ext, edits)
         }
 
     private val heartbeat = java.util.concurrent.atomic.AtomicInteger(0)
@@ -154,6 +168,10 @@ class MainActivity : AppCompatActivity() {
         playbackBar = findViewById(R.id.playbackBar)
         modeToggle = findViewById(R.id.modeToggle)
         modeHint = findViewById(R.id.modeHint)
+        adjustButton = findViewById(R.id.adjust)
+        adjustSummary = findViewById(R.id.adjustSummary)
+        cropOverlay = findViewById(R.id.cropOverlay)
+        cropBar = findViewById(R.id.cropBar)
 
         playbackBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
@@ -210,6 +228,9 @@ class MainActivity : AppCompatActivity() {
         playButton.setOnClickListener { togglePlay() }
         trimButton.setOnClickListener { startTrim() }
         findViewById<Button>(R.id.about).setOnClickListener { showAbout() }
+        adjustButton.setOnClickListener { showAdjustSheet() }
+        findViewById<Button>(R.id.cropCancel).setOnClickListener { cancelCropEdit() }
+        findViewById<Button>(R.id.cropApply).setOnClickListener { applyCropEdit() }
         findViewById<Button>(R.id.btnStartMinus).setOnClickListener { nudge(start = true, deltaUs = -NUDGE_US) }
         findViewById<Button>(R.id.btnStartPlus).setOnClickListener { nudge(start = true, deltaUs = NUDGE_US) }
         findViewById<Button>(R.id.btnEndMinus).setOnClickListener { nudge(start = false, deltaUs = -NUDGE_US) }
@@ -242,7 +263,171 @@ class MainActivity : AppCompatActivity() {
     private fun isFast(): Boolean = modeToggle.checkedButtonId == R.id.btnFast
 
     private fun updateModeHint() {
-        modeHint.setText(if (isFast()) R.string.mode_hint_fast else R.string.mode_hint_exact)
+        modeHint.setText(
+            when {
+                edits.hasEffects -> R.string.mode_hint_locked
+                isFast() -> R.string.mode_hint_fast
+                else -> R.string.mode_hint_exact
+            }
+        )
+    }
+
+    /** Refreshes the adjust summary, Fast/Exact availability and the preview. */
+    private fun updateAdjustUi() {
+        val parts = edits.summary()
+        adjustSummary.text =
+            if (parts.isEmpty()) getString(R.string.no_adjustments) else parts.joinToString(" · ")
+        val locked = edits.hasEffects
+        modeToggle.findViewById<MaterialButton>(R.id.btnFast).isEnabled = !locked
+        if (locked && isFast()) modeToggle.check(R.id.btnExact)
+        updateModeHint()
+        applyPreviewEffects()
+    }
+
+    private fun previewEffectList(): List<androidx.media3.common.Effect> {
+        if (cropEditing) return emptyList()
+        val list = ArrayList<androidx.media3.common.Effect>()
+        val c = edits.crop
+        if (c.isCropped) {
+            val n = c.ndc()
+            list.add(androidx.media3.effect.Crop(n[0], n[1], n[2], n[3]))
+        }
+        if (edits.normRotation != 0) {
+            list.add(
+                androidx.media3.effect.ScaleAndRotateTransformation.Builder()
+                    .setRotationDegrees(edits.normRotation.toFloat())
+                    .build()
+            )
+        }
+        return list
+    }
+
+    private fun applyPreviewEffects() {
+        runCatching { player.setVideoEffects(previewEffectList()) }
+        player.volume = if (edits.muted) 0f else edits.volumePct.coerceIn(0, 100) / 100f
+    }
+
+    private fun showAdjustSheet() {
+        if (durationMs == 0) return
+        val sheet = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_adjust, null)
+        sheet.setContentView(v)
+        val mute = v.findViewById<MaterialSwitch>(R.id.muteSwitch)
+        val volLabel = v.findViewById<TextView>(R.id.volLabel)
+        val volBar = v.findViewById<SeekBar>(R.id.volumeBar)
+        val rotToggle = v.findViewById<MaterialButtonToggleGroup>(R.id.rotToggle)
+        val cropToggle = v.findViewById<MaterialButtonToggleGroup>(R.id.cropToggle)
+        val cropCustom = v.findViewById<MaterialButton>(R.id.cropCustom)
+
+        mute.isChecked = edits.muted
+        volBar.progress = edits.volumePct
+        volBar.isEnabled = !edits.muted
+        volLabel.text = getString(R.string.volume_label, edits.volumePct)
+        rotToggle.check(
+            when (edits.normRotation) {
+                90 -> R.id.btnRot90
+                180 -> R.id.btnRot180
+                270 -> R.id.btnRot270
+                else -> R.id.btnRot0
+            }
+        )
+        cropToggle.isSelectionRequired = false
+        when (edits.cropPreset) {
+            CropPresets.R1x1 -> cropToggle.check(R.id.btnCrop1x1)
+            CropPresets.R16x9 -> cropToggle.check(R.id.btnCrop16x9)
+            CropPresets.R9x16 -> cropToggle.check(R.id.btnCrop9x16)
+            CropPresets.R4x3 -> cropToggle.check(R.id.btnCrop4x3)
+            CropPresets.NONE -> cropToggle.check(R.id.btnCropNone)
+            else -> cropToggle.clearChecked()
+        }
+
+        mute.setOnCheckedChangeListener { _, checked ->
+            edits = edits.copy(muted = checked)
+            volBar.isEnabled = !checked
+            updateAdjustUi()
+        }
+        volBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                edits = edits.copy(volumePct = progress)
+                volLabel.text = getString(R.string.volume_label, progress)
+                updateAdjustUi()
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
+        rotToggle.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            val r = when (id) {
+                R.id.btnRot90 -> 90
+                R.id.btnRot180 -> 180
+                R.id.btnRot270 -> 270
+                else -> 0
+            }
+            edits = edits.copy(rotation = r)
+            updateAdjustUi()
+        }
+        cropToggle.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            val preset = when (id) {
+                R.id.btnCrop1x1 -> CropPresets.R1x1
+                R.id.btnCrop16x9 -> CropPresets.R16x9
+                R.id.btnCrop9x16 -> CropPresets.R9x16
+                R.id.btnCrop4x3 -> CropPresets.R4x3
+                else -> CropPresets.NONE
+            }
+            edits = edits.copy(
+                crop = CropPresets.forPreset(preset, videoW, videoH),
+                cropPreset = preset
+            )
+            updateAdjustUi()
+        }
+        cropCustom.setOnClickListener {
+            sheet.dismiss()
+            startCropEdit()
+        }
+        sheet.show()
+    }
+
+    private fun startCropEdit() {
+        if (videoW <= 0 || videoH <= 0) {
+            toast(getString(R.string.video_size_unknown))
+            return
+        }
+        cropEditing = true
+        cropOverlay.setup(videoW, videoH, edits.crop, CropPresets.aspectOf(edits.cropPreset))
+        cropOverlay.visibility = View.VISIBLE
+        cropBar.visibility = View.VISIBLE
+        trimButton.visibility = View.GONE
+        applyPreviewEffects()
+    }
+
+    private fun applyCropEdit() {
+        val r = cropOverlay.rect
+        val aspect = cropOverlay.aspectRatio
+        edits = edits.copy(
+            crop = r,
+            cropPreset = when {
+                !r.isCropped -> CropPresets.NONE
+                aspect != null && edits.cropPreset != CropPresets.NONE -> edits.cropPreset
+                else -> CropPresets.CUSTOM
+            }
+        )
+        endCropEdit()
+        updateAdjustUi()
+    }
+
+    private fun cancelCropEdit() {
+        endCropEdit()
+        updateAdjustUi()
+    }
+
+    private fun endCropEdit() {
+        cropEditing = false
+        cropOverlay.visibility = View.GONE
+        cropBar.visibility = View.GONE
+        trimButton.visibility = View.VISIBLE
     }
 
     private fun showEmptyState() {
@@ -274,10 +459,18 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             val name = queryName(uri)
             val dur = durationOf(uri)
-            log("loaded name=$name dur=$dur")
+            val (w, h) = sizeOf(uri)
+            log("loaded name=$name dur=$dur size=${w}x$h")
             main.post {
                 durationMs = dur
+                videoW = w
+                videoH = h
                 currentUri = uri
+                edits = Edits()
+                cropEditing = false
+                cropOverlay.visibility = View.GONE
+                cropBar.visibility = View.GONE
+                trimButton.visibility = View.VISIBLE
                 fileNameView.text = name
                 showControls()
                 trimButton.isEnabled = true
@@ -293,7 +486,23 @@ class MainActivity : AppCompatActivity() {
                 player.setMediaItem(MediaItem.fromUri(uri))
                 player.prepare()
                 player.seekTo(0)
+                updateAdjustUi()
             }
+        }
+    }
+
+    private fun sizeOf(uri: Uri): Pair<Int, Int> {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(this, uri)
+            val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            Clips.displaySize(w, h, rot)
+        } catch (_: Exception) {
+            0 to 0
+        } finally {
+            runCatching { r.release() }
         }
     }
 
@@ -394,11 +603,12 @@ class MainActivity : AppCompatActivity() {
         progress.max = 100
         progress.progress = 0
         Trimmer.onProgress = { p -> main.post { if (busy) progress.progress = p } }
-        val fast = isFast()
-        log("trim start=$s end=$e fast=$fast")
+        val fast = isFast() && !edits.hasEffects
+        val snapshot = edits
+        log("trim start=$s end=$e fast=$fast edits=${snapshot.summary()}")
         io.execute {
             try {
-                doTrim(uri, s, e, fast)
+                doTrim(uri, s, e, fast, snapshot)
             } catch (t: Throwable) {
                 val sw = StringWriter()
                 t.printStackTrace(PrintWriter(sw))
@@ -417,14 +627,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun doTrim(uri: Uri, startMs: Long, endMs: Long, fast: Boolean) {
+    private fun doTrim(uri: Uri, startMs: Long, endMs: Long, fast: Boolean, edits: Edits) {
         val inName = queryName(uri)
         val (base, ext) = Clips.splitName(inName)
         val outExt = Clips.outputExt(ext)
 
         val outCache = File(cacheDir, "out.$outExt")
         outCache.delete()
-        trimmer(this, uri, outCache, startMs * 1000, endMs * 1000, outExt, fast)
+        trimmer(this, uri, outCache, startMs * 1000, endMs * 1000, outExt, fast, edits)
         log("doTrim: trimmer done out=${outCache.length()}b scheme=${uri.scheme}")
 
         when (uri.scheme) {

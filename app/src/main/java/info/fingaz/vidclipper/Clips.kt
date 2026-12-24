@@ -63,6 +63,30 @@ object Clips {
     }
 
     /**
+     * Displayed pixel size once the container's rotation metadata is applied
+     * (metadata rotation of 90/270 swaps width and height).
+     */
+    fun displaySize(width: Int, height: Int, rotationMeta: Int): Pair<Int, Int> {
+        val r = ((rotationMeta % 360) + 360) % 360
+        return if (r == 90 || r == 270) height to width else width to height
+    }
+
+    /**
+     * Output pixel size for a source of [srcW]x[srcH] cropped to [crop] and
+     * rotated clockwise by [rotation] degrees; even numbers, at least 2x2.
+     */
+    fun outputSize(srcW: Int, srcH: Int, crop: CropRect, rotation: Int): Pair<Int, Int> {
+        if (srcW <= 0 || srcH <= 0) return 0 to 0
+        var w = (srcW * crop.width).toInt()
+        var h = (srcH * crop.height).toInt()
+        val r = ((rotation % 360) + 360) % 360
+        if (r == 90 || r == 270) { val t = w; w = h; h = t }
+        w = (w and 1.inv()).coerceAtLeast(2)
+        h = (h and 1.inv()).coerceAtLeast(2)
+        return w to h
+    }
+
+    /**
      * Parent folder id for a document id: "primary:Movies/clip.mp4" -> "primary:Movies",
      * "primary:clip.mp4" -> "primary:". Null when the id has no volume prefix.
      */

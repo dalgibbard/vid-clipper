@@ -13,6 +13,7 @@ internal interface ClipExporter {
         startUs: Long,
         endUs: Long,
         fast: Boolean,
+        edits: Edits,
         onProgress: (Int) -> Unit
     )
 }
@@ -22,6 +23,8 @@ internal interface ClipExporter {
  *
  * fast     = transmux/trim optimization (no re-encode, keyframe-aligned, quick).
  * reencode = full decode + encode (frame-accurate; can cut on any frame).
+ *
+ * Any [Edits] effect (mute, volume, rotation, crop) forces a re-encode.
  */
 object Trimmer {
 
@@ -31,15 +34,21 @@ object Trimmer {
 
     internal var exporter: ClipExporter = TransformerClipExporter()
 
-    fun fastCut(ctx: Context, inUri: Uri, outFile: File, startUs: Long, endUs: Long, ext: String) =
-        run(ctx, inUri, outFile, startUs, endUs, fast = true)
+    fun fastCut(
+        ctx: Context, inUri: Uri, outFile: File, startUs: Long, endUs: Long, ext: String,
+        edits: Edits = Edits()
+    ) = run(ctx, inUri, outFile, startUs, endUs, fast = true, edits = edits)
 
-    fun reencode(ctx: Context, inUri: Uri, outFile: File, startUs: Long, endUs: Long, ext: String) =
-        run(ctx, inUri, outFile, startUs, endUs, fast = false)
+    fun reencode(
+        ctx: Context, inUri: Uri, outFile: File, startUs: Long, endUs: Long, ext: String,
+        edits: Edits = Edits()
+    ) = run(ctx, inUri, outFile, startUs, endUs, fast = false, edits = edits)
 
-    private fun run(ctx: Context, inUri: Uri, outFile: File, startUs: Long, endUs: Long, fast: Boolean) {
+    private fun run(
+        ctx: Context, inUri: Uri, outFile: File, startUs: Long, endUs: Long, fast: Boolean, edits: Edits
+    ) {
         val cb: (Int) -> Unit = { p -> onProgress?.invoke(p) }
-        exporter.export(ctx, inUri, outFile, startUs, endUs, fast, cb)
+        exporter.export(ctx, inUri, outFile, startUs, endUs, fast && !edits.hasEffects, edits, cb)
         cb(100)
     }
 }
